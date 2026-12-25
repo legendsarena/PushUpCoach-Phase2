@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,9 +7,168 @@
   <title>PushUpCoach</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css?v=3">
+
+  <style>
+    #app[hidden],
+    #authScreen[hidden],
+    #phoneSection[hidden],
+    #otpSection[hidden],
+    #usernameSection[hidden] {
+      display: none !important;
+    }
+
+    #authScreen {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      overflow-y: auto;
+      background: #07110c;
+      color: #effaf3;
+      font-family: system-ui, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 18px;
+    }
+
+    #authCard {
+      width: 100%;
+      max-width: 390px;
+      margin: auto;
+      padding: 26px 20px;
+      border: 1px solid #244a35;
+      border-radius: 18px;
+      background: #0d1f16;
+      text-align: center;
+    }
+
+    #authCard h1 {
+      margin-bottom: 8px;
+      color: #55e69a;
+      font-size: 28px;
+    }
+
+    #authCard p {
+      margin-bottom: 18px;
+      color: #a9c0b1;
+      font-size: 14px;
+    }
+
+    #authCard input {
+      display: block;
+      width: 100%;
+      min-height: 48px;
+      margin: 10px 0;
+      padding: 12px;
+      border: 1px solid #456;
+      border-radius: 10px;
+      background: #07110c;
+      color: white;
+      font: inherit;
+      font-size: 16px;
+    }
+
+    #authCard button {
+      width: 100%;
+      min-height: 48px;
+      margin-top: 10px;
+      border: 1px solid #1f4a34;
+      border-radius: 10px;
+      background: #132c20;
+      color: #effaf3;
+      font: inherit;
+      font-weight: 700;
+    }
+
+    #authCard #guestButton {
+      background: #55e69a;
+      color: #032012;
+    }
+
+    #authMessage {
+      min-height: 24px;
+      margin-top: 16px;
+      overflow-wrap: anywhere;
+      color: #55e69a;
+      font-size: 13px;
+    }
+
+    #authDivider {
+      margin: 18px 0;
+      color: #8fa89a;
+      font-size: 12px;
+    }
+  </style>
 </head>
+
 <body>
-  <main id="app">
+
+  <!-- ACCOUNT SCREEN -->
+  <section id="authScreen">
+    <div id="authCard">
+      <h1>PushUpCoach</h1>
+      <p>Your personal push-up coach.</p>
+
+      <button id="guestButton" type="button">
+        Continue as Guest
+      </button>
+
+      <div id="authDivider">OR SIGN IN WITH PHONE</div>
+
+      <button id="phoneButton" type="button">
+        Phone Login / Create Account
+      </button>
+
+      <div id="phoneSection" hidden>
+        <input
+          id="phoneInput"
+          type="tel"
+          inputmode="numeric"
+          maxlength="10"
+          placeholder="10-digit mobile number"
+          autocomplete="tel-national"
+        >
+
+        <button id="sendOtpButton" type="button">
+          Send OTP
+        </button>
+      </div>
+
+      <div id="otpSection" hidden>
+        <input
+          id="otpInput"
+          type="text"
+          inputmode="numeric"
+          maxlength="6"
+          placeholder="Enter 6-digit OTP"
+          autocomplete="one-time-code"
+        >
+
+        <button id="verifyOtpButton" type="button">
+          Verify OTP
+        </button>
+      </div>
+
+      <div id="usernameSection" hidden>
+        <input
+          id="usernameInput"
+          type="text"
+          maxlength="20"
+          placeholder="Choose username"
+          autocomplete="username"
+        >
+
+        <button id="saveUsernameButton" type="button">
+          Create Account
+        </button>
+      </div>
+
+      <div id="authMessage" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- EXISTING CAMERA APP - PRESERVED -->
+  <main id="app" hidden>
     <header id="top">
       <p id="status" role="status">Loading… If this stays, the JavaScript files did not load.</p>
       <p id="track" data-state="off">Tracking off</p>
@@ -43,6 +201,7 @@
     </section>
   </main>
 
-  <script type="module" src="js/main.js?v=5"></script>
+  <script type="module" src="js/auth-ui.js?v=1"></script>
+
 </body>
 </html>
