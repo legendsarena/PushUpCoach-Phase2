@@ -1,7 +1,8 @@
+
 import { startCamera, stopCamera, isLive } from "./camera.js?v=3";
 import { loadModel, startLoop, stopLoop, disposeModel } from "./pose.js?v=3";
 import { drawSkeleton, clearSkeleton } from "./skeleton.js?v=3";
-import { createTracker, LABELS } from "./tracking.js?v=3";
+import { createTracker, LABELS } from "./tracking.js?v=4";
 
 const video = document.getElementById("video");
 const statusText = document.getElementById("status");
@@ -15,8 +16,8 @@ const trackText = document.getElementById("track");
 const coach = document.getElementById("coach");
 
 const tracker = createTracker();
-let forceCpu = false;
 
+let forceCpu = false;
 let facing = "user";
 let wantOn = false;
 let running = false;
@@ -25,7 +26,8 @@ let attempt = 0;
 let wakeLock = null;
 let locking = false;
 
-const nameOf = (value) => value === "environment" ? "Rear" : "Front";
+const nameOf = (value) =>
+  value === "environment" ? "Rear" : "Front";
 
 function errorMessage(error) {
   switch (error.name) {
@@ -48,8 +50,11 @@ function errorMessage(error) {
 function render() {
   startButton.disabled = busy;
   startButton.textContent = running ? "Stop" : "Start";
+
   switchButton.disabled = busy;
-  switchButton.textContent = facing === "user" ? "Use rear" : "Use front";
+  switchButton.textContent =
+    facing === "user" ? "Use rear" : "Use front";
+
   view.classList.toggle("mirrored", facing === "user");
 }
 
@@ -60,8 +65,12 @@ function showSize() {
 }
 
 function showTracking(state, label, message) {
-  if (trackText.textContent !== label) trackText.textContent = label;
+  if (trackText.textContent !== label) {
+    trackText.textContent = label;
+  }
+
   trackText.dataset.state = state;
+
   if (message && coach.textContent !== message) {
     coach.textContent = message;
   }
@@ -71,6 +80,7 @@ function stopTracking() {
   stopLoop();
   clearSkeleton(canvas);
   tracker.reset();
+
   showTracking(
     "off",
     "Tracking off",
@@ -82,6 +92,7 @@ function trackingFailed(error) {
   console.error(error);
   disposeModel();
   clearSkeleton(canvas);
+
   showTracking(
     "error",
     "Tracking unavailable",
@@ -91,35 +102,59 @@ function trackingFailed(error) {
 
 async function startTracking() {
   const mine = attempt;
-  showTracking("loading", "Loading model", "Loading the pose model…");
+
+  showTracking(
+    "loading",
+    "Loading model",
+    "Loading the pose model…"
+  );
 
   try {
     const delegate = await loadModel(forceCpu);
 
-    if (!delegate || mine !== attempt || !running) return;
+    if (!delegate || mine !== attempt || !running) {
+      return;
+    }
 
     tracker.reset();
 
-    startLoop(video, (landmarks, now) => {
-      drawSkeleton(canvas, video, landmarks);
-      const { state, message } = tracker.update(landmarks, now);
-      showTracking(state, LABELS[state], message);
-    }, (error) => {
-      if (delegate !== "GPU") return trackingFailed(error);
+    startLoop(
+      video,
+      (landmarks, now) => {
+        const { state, message } =
+          tracker.update(landmarks, now);
 
-      forceCpu = true;
-      disposeModel();
-      startTracking();
-    });
+        if (state === "detected") {
+          drawSkeleton(canvas, video, landmarks);
+        } else {
+          clearSkeleton(canvas);
+        }
+
+        showTracking(state, LABELS[state], message);
+      },
+      (error) => {
+        if (delegate !== "GPU") {
+          return trackingFailed(error);
+        }
+
+        forceCpu = true;
+        disposeModel();
+        startTracking();
+      }
+    );
   } catch (error) {
-    if (mine === attempt) trackingFailed(error);
+    if (mine === attempt) {
+      trackingFailed(error);
+    }
   }
 }
 
 function release(message) {
   attempt += 1;
+
   stopTracking();
   stopCamera(video);
+
   running = false;
   busy = false;
 
@@ -127,6 +162,7 @@ function release(message) {
   wakeLock = null;
 
   statusText.textContent = message;
+
   showSize();
   render();
 }
@@ -142,6 +178,7 @@ async function start(wanted, retries = 0) {
   const mine = ++attempt;
 
   stopTracking();
+
   wantOn = true;
   busy = true;
   running = false;
@@ -156,14 +193,18 @@ async function start(wanted, retries = 0) {
   try {
     const opened = await open(wanted);
 
-    if (mine !== attempt) return;
+    if (mine !== attempt) {
+      return;
+    }
 
     if (!opened) {
       wantOn = false;
       return release("Camera did not start. Tap Start.");
     }
   } catch (error) {
-    if (mine !== attempt) return;
+    if (mine !== attempt) {
+      return;
+    }
 
     if (
       retries > 0 &&
@@ -179,11 +220,15 @@ async function start(wanted, retries = 0) {
     }
 
     facing = previous;
+
     let restored = false;
 
     if (wasRunning && previous !== wanted) {
       restored = await open(previous).catch(() => false);
-      if (mine !== attempt) return;
+
+      if (mine !== attempt) {
+        return;
+      }
     }
 
     if (!restored) {
@@ -200,16 +245,23 @@ async function start(wanted, retries = 0) {
 }
 
 async function open(wanted) {
-  const result = await startCamera(video, wanted, cameraEnded);
+  const result = await startCamera(
+    video,
+    wanted,
+    cameraEnded
+  );
 
-  if (!result) return false;
+  if (!result) {
+    return false;
+  }
 
   running = true;
   facing = result.facing;
 
-  statusText.textContent = result.facing === wanted
-    ? "Camera on"
-    : `Phone gave the ${nameOf(result.facing).toLowerCase()} camera instead.`;
+  statusText.textContent =
+    result.facing === wanted
+      ? "Camera on"
+      : `Phone gave the ${nameOf(result.facing).toLowerCase()} camera instead.`;
 
   showSize();
   keepAwake();
@@ -245,11 +297,15 @@ async function keepAwake() {
 }
 
 function pause() {
-  if (running || busy) release("Camera paused");
+  if (running || busy) {
+    release("Camera paused");
+  }
 }
 
 function resume() {
-  if (document.hidden || !wantOn || busy) return;
+  if (document.hidden || !wantOn || busy) {
+    return;
+  }
 
   if (!running) {
     start(facing, 3);
@@ -262,7 +318,9 @@ function resume() {
   }
 
   video.play().catch(() => {
-    if (running && !busy) start(facing, 3);
+    if (running && !busy) {
+      start(facing, 3);
+    }
   });
 
   keepAwake();
@@ -286,7 +344,8 @@ startButton.addEventListener("click", () => {
 });
 
 switchButton.addEventListener("click", () => {
-  const other = facing === "user" ? "environment" : "user";
+  const other =
+    facing === "user" ? "environment" : "user";
 
   if (running) {
     start(other);
@@ -297,7 +356,8 @@ switchButton.addEventListener("click", () => {
   render();
 });
 
-fullButton.hidden = !document.documentElement.requestFullscreen;
+fullButton.hidden =
+  !document.documentElement.requestFullscreen;
 
 fullButton.addEventListener("click", () => {
   if (document.fullscreenElement) {
@@ -320,8 +380,11 @@ video.addEventListener("resize", () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pause();
-  else resume();
+  if (document.hidden) {
+    pause();
+  } else {
+    resume();
+  }
 });
 
 window.addEventListener("pagehide", () => {
@@ -333,4 +396,5 @@ window.addEventListener("pageshow", resume);
 
 statusText.textContent = "Tap Start and allow the camera.";
 startButton.disabled = false;
+
 render();
