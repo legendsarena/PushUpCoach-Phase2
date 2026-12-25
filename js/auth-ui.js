@@ -1,18 +1,4 @@
-
-import {
-  sendPhoneOtp,
-  verifyPhoneOtp,
-  getCurrentSession,
-  getMyProfile,
-  saveUsername,
-  logOut
-} from "./auth.js";
-
 const screen = document.getElementById("authScreen");
-
-if (!screen) {
-  throw new Error("Authentication screen not found.");
-}
 
 const guestButton = document.getElementById("guestButton");
 const phoneButton = document.getElementById("phoneButton");
@@ -30,11 +16,20 @@ const otpSection = document.getElementById("otpSection");
 const usernameSection = document.getElementById("usernameSection");
 
 let currentPhone = "";
-let currentUser = null;
 let appStarted = false;
+let authModule = null;
 
 function message(text) {
   authMessage.textContent = text;
+}
+
+// Load authentication code only when needed.
+async function loadAuth() {
+  if (!authModule) {
+    authModule = await import("./auth.js");
+  }
+
+  return authModule;
 }
 
 function showApp() {
@@ -46,7 +41,10 @@ function showApp() {
 
   import("./main.js?v=5").catch((error) => {
     console.error(error);
-    message("App could not start. Please reload the page.");
+    document.getElementById("app").hidden = true;
+    screen.hidden = false;
+    appStarted = false;
+    message("App could not start: " + error.message);
   });
 }
 
@@ -57,11 +55,10 @@ function showUsername() {
   message("Choose a username for your account.");
 }
 
-async function checkAccount(user) {
-  currentUser = user;
-
+async function checkAccount() {
   try {
-    const profile = await getMyProfile();
+    const auth = await loadAuth();
+    const profile = await auth.getMyProfile();
 
     if (profile?.username) {
       showApp();
@@ -74,25 +71,27 @@ async function checkAccount(user) {
   }
 }
 
-// ------------------------------
-// GUEST MODE
-// ------------------------------
-
+// GUEST MODE — does not need Supabase.
 guestButton.addEventListener("click", () => {
   showApp();
 });
 
-// ------------------------------
 // PHONE LOGIN
-// ------------------------------
-
-phoneButton.addEventListener("click", () => {
+phoneButton.addEventListener("click", async () => {
   phoneSection.hidden = false;
   otpSection.hidden = true;
   usernameSection.hidden = true;
   message("Enter your Indian mobile number.");
+
+  try {
+    await loadAuth();
+  } catch (error) {
+    console.error(error);
+    message("Phone login could not load: " + error.message);
+  }
 });
 
+// SEND OTP
 sendButton.addEventListener("click", async () => {
   const digits = phoneInput.value.replace(/\D/g, "");
 
@@ -106,7 +105,8 @@ sendButton.addEventListener("click", async () => {
   message("Requesting OTP…");
 
   try {
-    await sendPhoneOtp(currentPhone);
+    const auth = await loadAuth();
+    await auth.sendPhoneOtp(currentPhone);
 
     otpSection.hidden = false;
     message("OTP requested. Enter the 6-digit code.");
@@ -118,21 +118,25 @@ sendButton.addEventListener("click", async () => {
   }
 });
 
-// ------------------------------
 // VERIFY OTP
-// ------------------------------
-
 verifyButton.addEventListener("click", async () => {
+  if (!currentPhone) {
+    message("Enter your mobile number and request an OTP first.");
+    return;
+  }
+
   verifyButton.disabled = true;
   message("Verifying OTP…");
 
   try {
-    const user = await verifyPhoneOtp(
+    const auth = await loadAuth();
+
+    await auth.verifyPhoneOtp(
       currentPhone,
       otpInput.value
     );
 
-    await checkAccount(user);
+    await checkAccount();
   } catch (error) {
     console.error(error);
     message("Verification failed: " + error.message);
@@ -141,16 +145,15 @@ verifyButton.addEventListener("click", async () => {
   }
 });
 
-// ------------------------------
 // SAVE USERNAME
-// ------------------------------
-
 saveButton.addEventListener("click", async () => {
   saveButton.disabled = true;
   message("Saving username…");
 
   try {
-    await saveUsername(usernameInput.value);
+    const auth = await loadAuth();
+    await auth.saveUsername(usernameInput.value);
+
     message("Account created successfully.");
     showApp();
   } catch (error) {
@@ -161,16 +164,14 @@ saveButton.addEventListener("click", async () => {
   }
 });
 
-// ------------------------------
 // RESTORE EXISTING SESSION
-// ------------------------------
-
 (async function initializeAuth() {
   try {
-    const session = await getCurrentSession();
+    const auth = await loadAuth();
+    const session = await auth.getCurrentSession();
 
     if (session?.user) {
-      await checkAccount(session.user);
+      await checkAccount();
     }
   } catch (error) {
     console.error(error);
