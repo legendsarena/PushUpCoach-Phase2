@@ -4,8 +4,8 @@ import { createClient } from
 // Replace these two values with your own
 // Supabase Project URL and Publishable key.
 
-const SUPABASE_URL = "PASTE_YOUR_PROJECT_URL_HERE";
-const SUPABASE_PUBLISHABLE_KEY = "PASTE_YOUR_PUBLISHABLE_KEY_HERE";
+const SUPABASE_URL = "https://jgxdjjvmxspimvlhfgrn.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_0Onfr7fw6gCngWymnuQ7Vg_DMx_BRN9";
 
 if (
   SUPABASE_URL.includes("PASTE_") ||
