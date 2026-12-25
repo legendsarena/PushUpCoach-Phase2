@@ -1,8 +1,8 @@
-
 import { startCamera, stopCamera, isLive } from "./camera.js?v=3";
 import { loadModel, startLoop, stopLoop, disposeModel } from "./pose.js?v=3";
 import { drawSkeleton, clearSkeleton } from "./skeleton.js?v=3";
 import { createTracker, LABELS } from "./tracking.js?v=4";
+import { createCounter } from "./counting.js?v=1";
 
 const video = document.getElementById("video");
 const statusText = document.getElementById("status");
@@ -14,8 +14,10 @@ const view = document.getElementById("view");
 const canvas = document.getElementById("overlay");
 const trackText = document.getElementById("track");
 const coach = document.getElementById("coach");
+const countText = document.getElementById("count");
 
 const tracker = createTracker();
+const counter = createCounter();
 
 let forceCpu = false;
 let facing = "user";
@@ -80,6 +82,7 @@ function stopTracking() {
   stopLoop();
   clearSkeleton(canvas);
   tracker.reset();
+  counter.interrupt();
 
   showTracking(
     "off",
@@ -92,6 +95,7 @@ function trackingFailed(error) {
   console.error(error);
   disposeModel();
   clearSkeleton(canvas);
+  counter.interrupt();
 
   showTracking(
     "error",
@@ -117,20 +121,40 @@ async function startTracking() {
     }
 
     tracker.reset();
+    counter.interrupt();
 
     startLoop(
       video,
       (landmarks, now) => {
-        const { state, message } =
-          tracker.update(landmarks, now);
+        const tracking = tracker.update(landmarks, now);
 
-        if (state === "detected") {
+        if (tracking.state === "detected") {
           drawSkeleton(canvas, video, landmarks);
+
+          const rep = counter.update(
+            landmarks,
+            now,
+            tracking.side,
+            true
+          );
+
+          countText.textContent = rep.count;
+
+          showTracking(
+            tracking.state,
+            LABELS[tracking.state],
+            rep.message
+          );
         } else {
           clearSkeleton(canvas);
-        }
+          counter.interrupt();
 
-        showTracking(state, LABELS[state], message);
+          showTracking(
+            tracking.state,
+            LABELS[tracking.state],
+            tracking.message
+          );
+        }
       },
       (error) => {
         if (delegate !== "GPU") {
@@ -396,5 +420,6 @@ window.addEventListener("pageshow", resume);
 
 statusText.textContent = "Tap Start and allow the camera.";
 startButton.disabled = false;
+countText.textContent = "0";
 
 render();
