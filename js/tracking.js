@@ -1,22 +1,33 @@
-// Turns noisy per-frame landmarks into stable states and guidance.
+// Reliable pose validation and stable tracking states.
+
+const SIDES = [
+  {
+    name: "left",
+    shoulder: 11,
+    elbow: 13,
+    wrist: 15,
+    hip: 23,
+    knee: 25,
+    ankle: 27,
+    foot: [29, 31]
+  },
+  {
+    name: "right",
+    shoulder: 12,
+    elbow: 14,
+    wrist: 16,
+    hip: 24,
+    knee: 26,
+    ankle: 28,
+    foot: [30, 32]
+  }
+];
 
 const HEAD = [0, 7, 8];
 
-const side = (s) => [
-  ["shoulder", [11 + s]],
-  ["elbow", [13 + s]],
-  ["wrist", [15 + s]],
-  ["hip", [23 + s]],
-  ["knee", [25 + s]],
-  ["ankle", [27 + s]],
-  ["foot", [29 + s, 31 + s]]
-];
-
-const SIDES = [side(0), side(1)];
-
 const DELAY = {
-  detected: 400,
-  partial: 800,
+  detected: 700,
+  partial: 900,
   lost: 1000,
   searching: 500
 };
@@ -31,60 +42,167 @@ export const LABELS = {
   lost: "Tracking lost"
 };
 
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function validPoint(landmarks, index, threshold) {
+  const p = landmarks[index];
+
+  return Boolean(
+    p &&
+    Number.isFinite(p.x) &&
+    Number.isFinite(p.y) &&
+    p.x >= 0 &&
+    p.x <= 1 &&
+    p.y >= 0 &&
+    p.y <= 1 &&
+    (p.visibility ?? 0) >= threshold &&
+    (p.presence ?? 1) >= 0.5
+  );
+}
+
+function assessSide(landmarks, side, threshold) {
+  const joints = [
+    side.shoulder,
+    side.elbow,
+    side.wrist,
+    side.hip,
+    side.knee,
+    side.ankle
+  ];
+
+  const visible = joints.filter((i) =>
+    validPoint(landmarks, i, threshold)
+  );
+
+  if (visible.length < 5) {
+    return { valid: false, score: visible.length };
+  }
+
+  const [shoulder, elbow, wrist, hip, knee, ankle] =
+    joints.map((i) => landmarks[i]);
+
+  const pairs = [
+    [shoulder, elbow],
+    [elbow, wrist],
+    [shoulder, hip],
+    [hip, knee],
+    [knee, ankle]
+  ];
+
+  // Reject implausibly tiny or disconnected body segments.
+  for (const [aIndex, bIndex] of [
+    [side.shoulder, side.elbow],
+    [side.elbow, side.wrist],
+    [side.shoulder, side.hip],
+    [side.hip, side.knee],
+    [side.knee, side.ankle]
+  ]) {
+    if (
+      !validPoint(landmarks, aIndex, threshold) ||
+      !validPoint(landmarks, bIndex, threshold)
+    ) {
+      continue;
+    }
+
+    const length = distance(
+      landmarks[aIndex],
+      landmarks[bIndex]
+    );
+
+    if (length < 0.015 || length > 0.45) {
+      return { valid: false, score: visible.length };
+    }
+  }
+
+  const required = [
+    side.shoulder,
+    side.elbow,
+    side.wrist,
+    side.hip,
+    side.knee,
+    side.ankle
+  ];
+
+  const complete = required.every((i) =>
+    validPoint(landmarks, i, threshold)
+  );
+
+  if (!complete) {
+    return { valid: false, score: visible.length };
+  }
+
+  const xs = required.map((i) => landmarks[i].x);
+  const ys = required.map((i) => landmarks[i].y);
+
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  const span = Math.max(width, height);
+
+  if (span < 0.25) {
+    return { valid: false, score: visible.length };
+  }
+
+  return {
+    valid: true,
+    score: visible.length,
+    span
+  };
+}
+
 export function assess(landmarks, holding = false) {
-  if (!landmarks) {
+  if (!landmarks || landmarks.length < 33) {
     return { kind: "none", hint: "" };
   }
 
-  const limit = holding ? 0.45 : 0.6;
+  const threshold = holding ? 0.5 : 0.65;
 
-  const seen = (i) => {
-    const p = landmarks[i];
+  const results = SIDES.map((side) => ({
+    side,
+    result: assessSide(landmarks, side, threshold)
+  }));
 
-    return Boolean(p) &&
-      (p.visibility ?? 0) >= limit &&
-      p.x >= 0 && p.x <= 1 &&
-      p.y >= 0 && p.y <= 1;
-  };
+  results.sort(
+    (a, b) => b.result.score - a.result.score
+  );
 
-  const missing = SIDES
-    .map((parts) =>
-      parts
-        .filter(([, ids]) => !ids.some(seen))
-        .map(([name]) => name)
-    )
-    .sort((a, b) => a.length - b.length)[0];
+  const best = results[0];
 
-  if (!HEAD.some(seen)) {
-    missing.unshift("head");
-  }
-
-  if (missing.length) {
-    const hint =
-      missing.includes("head") ||
-      missing.includes("foot") ||
-      missing.includes("ankle")
-        ? `Move the phone farther back. I can't see your ${missing[0]}.`
-        : `Turn side-on and keep your ${missing[0]} in view.`;
-
-    return { kind: "partial", hint };
-  }
-
-  const shown = landmarks.filter((p, i) => seen(i));
-
-  const span = (key) =>
-    Math.max(...shown.map((p) => p[key])) -
-    Math.min(...shown.map((p) => p[key]));
-
-  if (Math.max(span("x"), span("y")) < 0.35) {
+  if (!best.result.valid) {
     return {
-      kind: "full",
-      hint: "Full body visible. Move a little closer."
+      kind: "partial",
+      hint: "Turn side-on and keep your full body visible."
+    };
+  }
+
+  const side = best.side;
+
+  const headVisible = HEAD.some((i) =>
+    validPoint(landmarks, i, threshold)
+  );
+
+  const footVisible = side.foot.some((i) =>
+    validPoint(landmarks, i, threshold)
+  );
+
+  if (!headVisible) {
+    return {
+      kind: "partial",
+      hint: "Move back so your head is visible."
+    };
+  }
+
+  if (!footVisible) {
+    return {
+      kind: "partial",
+      hint: "Move back so your feet are visible."
     };
   }
 
   return {
     kind: "full",
+    side: side.name,
     hint: "Full body detected. You're in view."
   };
 }
@@ -175,11 +293,15 @@ export function createTracker() {
     }
 
     if (state === "detected") {
-      next = result.kind === "full" ? result.hint : message;
+      next = result.kind === "full"
+        ? result.hint
+        : message;
     }
 
     if (state === "partial") {
-      next = result.kind === "partial" ? result.hint : message;
+      next = result.kind === "partial"
+        ? result.hint
+        : message;
     }
 
     if (
@@ -191,7 +313,11 @@ export function createTracker() {
       messageAt = now;
     }
 
-    return { state, message };
+    return {
+      state,
+      message,
+      side: result.side || null
+    };
   }
 
   reset();
