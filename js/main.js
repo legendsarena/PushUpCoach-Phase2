@@ -10,6 +10,7 @@ const info = document.getElementById("info");
 const startButton = document.getElementById("startButton");
 const switchButton = document.getElementById("switchButton");
 const fullButton = document.getElementById("fullButton");
+const voiceButton = document.getElementById("voiceButton");
 const view = document.getElementById("view");
 const canvas = document.getElementById("overlay");
 const trackText = document.getElementById("track");
@@ -28,8 +29,109 @@ let attempt = 0;
 let wakeLock = null;
 let locking = false;
 
+let voiceEnabled = false;
+let lastTrackingState = null;
+
 const nameOf = (value) =>
   value === "environment" ? "Rear" : "Front";
+
+// ------------------------------
+// VOICE AGENT
+// ------------------------------
+
+function speak(message) {
+  if (!voiceEnabled || !message) return;
+
+  if (!("speechSynthesis" in window)) {
+    return;
+  }
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(message);
+
+  utterance.lang = "en-IN";
+  utterance.rate = 0.95;
+  utterance.pitch = 1;
+  utterance.volume = 1;
+
+  window.speechSynthesis.speak(utterance);
+}
+
+function setVoice(enabled) {
+  if (!("speechSynthesis" in window)) {
+    voiceEnabled = false;
+    voiceButton.textContent = "Voice unavailable";
+    voiceButton.setAttribute("aria-pressed", "false");
+    coach.textContent =
+      "Voice is not supported by this browser. Try Chrome.";
+    return;
+  }
+
+  voiceEnabled = enabled;
+
+  voiceButton.textContent =
+    voiceEnabled ? "Voice On" : "Voice Off";
+
+  voiceButton.setAttribute(
+    "aria-pressed",
+    String(voiceEnabled)
+  );
+
+  if (voiceEnabled) {
+    speak("Voice coaching enabled. Let's begin.");
+  } else {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function announceRep(rep) {
+  if (!voiceEnabled || !rep) return;
+
+  switch (rep.event) {
+    case "ready":
+      speak("Ready. Lower down.");
+      break;
+
+    case "descending":
+      speak("Keep lowering.");
+      break;
+
+    case "bottom":
+      speak("Good depth. Push up.");
+      break;
+
+    case "ascending":
+      speak("Push all the way up.");
+      break;
+
+    case "counted":
+      speak(`Rep ${rep.count}.`);
+      break;
+
+    case "rejected":
+      speak("Not deep enough. Lower further next time.");
+      break;
+  }
+}
+
+function announceTracking(state) {
+  if (!voiceEnabled || state === lastTrackingState) return;
+
+  lastTrackingState = state;
+
+  if (state === "detected") {
+    speak("Body detected. Get into starting position.");
+  } else if (state === "partial") {
+    speak("Move back until your full body is visible.");
+  } else if (state === "lost") {
+    speak("Tracking lost. Adjust your position.");
+  }
+}
+
+// ------------------------------
+// CAMERA AND TRACKING
+// ------------------------------
 
 function errorMessage(error) {
   switch (error.name) {
@@ -84,6 +186,8 @@ function stopTracking() {
   tracker.reset();
   counter.interrupt();
 
+  lastTrackingState = null;
+
   showTracking(
     "off",
     "Tracking off",
@@ -96,6 +200,8 @@ function trackingFailed(error) {
   disposeModel();
   clearSkeleton(canvas);
   counter.interrupt();
+
+  speak("Tracking unavailable.");
 
   showTracking(
     "error",
@@ -145,6 +251,9 @@ async function startTracking() {
             LABELS[tracking.state],
             rep.message
           );
+
+          announceTracking(tracking.state);
+          announceRep(rep);
         } else {
           clearSkeleton(canvas);
           counter.interrupt();
@@ -154,6 +263,8 @@ async function startTracking() {
             LABELS[tracking.state],
             tracking.message
           );
+
+          announceTracking(tracking.state);
         }
       },
       (error) => {
@@ -172,6 +283,10 @@ async function startTracking() {
     }
   }
 }
+
+// ------------------------------
+// CAMERA LIFECYCLE
+// ------------------------------
 
 function release(message) {
   attempt += 1;
@@ -350,6 +465,10 @@ function resume() {
   keepAwake();
 }
 
+// ------------------------------
+// BUTTONS
+// ------------------------------
+
 function enterFullScreen() {
   document.documentElement
     .requestFullscreen?.({ navigationUI: "hide" })
@@ -380,6 +499,10 @@ switchButton.addEventListener("click", () => {
   render();
 });
 
+voiceButton.addEventListener("click", () => {
+  setVoice(!voiceEnabled);
+});
+
 fullButton.hidden =
   !document.documentElement.requestFullscreen;
 
@@ -395,6 +518,10 @@ document.addEventListener("fullscreenchange", () => {
   fullButton.textContent =
     document.fullscreenElement ? "Exit full" : "Full screen";
 });
+
+// ------------------------------
+// PAGE EVENTS
+// ------------------------------
 
 video.addEventListener("loadedmetadata", showSize);
 
@@ -418,8 +545,15 @@ window.addEventListener("pagehide", () => {
 
 window.addEventListener("pageshow", resume);
 
+// ------------------------------
+// INITIALIZATION
+// ------------------------------
+
 statusText.textContent = "Tap Start and allow the camera.";
 startButton.disabled = false;
 countText.textContent = "0";
+
+voiceButton.textContent = "Voice Off";
+voiceButton.setAttribute("aria-pressed", "false");
 
 render();
