@@ -1,0 +1,201 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+  background: #07110c;
+}
+
+body {
+  color: #effaf3;
+  font-family: system-ui, sans-serif;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template: "top" auto "stage" minmax(0, 1fr) "panel" auto / minmax(0, 1fr);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+           env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+#top {
+  grid-area: top;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  padding: 6px 8px;
+  text-align: center;
+  font-size: 13px;
+}
+
+#track {
+  padding: 0 8px;
+  border: 1px solid #456;
+  border-radius: 99px;
+  font-weight: 700;
+}
+
+#track[data-state="detected"] {
+  border-color: #55e69a;
+  color: #55e69a;
+}
+
+#track[data-state="partial"],
+#track[data-state="lost"],
+#track[data-state="error"] {
+  border-color: #ffc857;
+  color: #ffc857;
+}
+
+#info {
+  width: 100%;
+  font-size: 11px;
+  color: #8fa89a;
+}
+
+#info:empty {
+  display: none;
+}
+
+#stage {
+  grid-area: stage;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: #000;
+}
+
+/* Video and skeleton share the same frame and mirror. */
+#view, #video, #overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#video, #overlay {
+  object-fit: contain;
+}
+
+#view.mirrored {
+  transform: scaleX(-1);
+}
+
+#panel {
+  grid-area: panel;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #0d1f16;
+  text-align: center;
+}
+
+#counter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+#count {
+  font-size: 56px;
+  line-height: 1;
+  color: #55e69a;
+  font-variant-numeric: tabular-nums;
+}
+
+#counter span {
+  font-size: 12px;
+  color: #8fa89a;
+  text-align: left;
+}
+
+#coach {
+  min-height: 2.6em;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+#buttons {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  gap: 8px;
+}
+
+button {
+  min-height: 46px;
+  border: 1px solid #1f4a34;
+  border-radius: 12px;
+  background: #132c20;
+  color: #effaf3;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#startButton {
+  background: #55e69a;
+  color: #032012;
+}
+
+button:disabled {
+  opacity: 0.4;
+}
+
+button[hidden] {
+  display: none;
+}
+
+@media (orientation: landscape) {
+  #app {
+    grid-template: "stage top" auto "stage panel" minmax(0, 1fr) / minmax(0, 1fr) 168px;
+  }
+
+  #top {
+    background: #0d1f16;
+    font-size: 12px;
+  }
+
+  #panel {
+    overflow-y: auto;
+    justify-content: center;
+    justify-content: safe center;
+    padding: 4px 8px;
+  }
+
+  #count {
+    font-size: 44px;
+  }
+
+  #counter span {
+    font-size: 10px;
+  }
+
+  #coach {
+    font-size: 13px;
+  }
+
+  #buttons {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  #startButton {
+    grid-column: 1 / -1;
+  }
+
+  button {
+    min-height: 40px;
+    font-size: 12px;
+  }
+}
