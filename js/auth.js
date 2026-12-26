@@ -128,6 +128,22 @@ export async function saveUsername(username) {
 
   return data;
 }
+// ------------------------------
+// ANONYMOUS GUEST SIGN IN
+// ------------------------------
+
+export async function signInAsGuest() {
+  const { data, error } =
+    await supabase.auth.signInAnonymously();
+
+  if (error) throw error;
+
+  if (!data.user) {
+    throw new Error("Guest account could not be created.");
+  }
+
+  return data.user;
+}
 
 // ------------------------------
 // LOG OUT
