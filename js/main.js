@@ -1,7 +1,7 @@
 import { startCamera, stopCamera, isLive } from "./camera.js?v=3";
 import { loadModel, startLoop, stopLoop, disposeModel } from "./pose.js?v=3";
 import { drawSkeleton, clearSkeleton } from "./skeleton.js?v=3";
-import { createTracker, LABELS } from "./tracking.js?v=4";
+import { createTracker, LABELS, assess } from "./tracking.js?v=4";
 import { createCounter } from "./counting.js?v=1";
 
 const video = document.getElementById("video");
