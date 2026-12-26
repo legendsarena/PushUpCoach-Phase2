@@ -58,6 +58,14 @@ function showUsername() {
 async function checkAccount() {
   try {
     const auth = await loadAuth();
+    const session = await auth.getCurrentSession();
+
+    // Existing anonymous guest: reopen the app directly.
+    if (session?.user?.is_anonymous) {
+      showApp();
+      return;
+    }
+
     const profile = await auth.getMyProfile();
 
     if (profile?.username) {
@@ -71,9 +79,23 @@ async function checkAccount() {
   }
 }
 
-// GUEST MODE — does not need Supabase.
-guestButton.addEventListener("click", () => {
-  showApp();
+// GUEST MODE — creates a Supabase anonymous account.
+guestButton.addEventListener("click", async () => {
+  guestButton.disabled = true;
+  message("Creating your guest account…");
+
+  try {
+    const auth = await loadAuth();
+    await auth.signInAsGuest();
+
+    message("Guest account created. Starting app…");
+    showApp();
+  } catch (error) {
+    console.error(error);
+    message("Guest login failed: " + error.message);
+  } finally {
+    guestButton.disabled = false;
+  }
 });
 
 // PHONE LOGIN
