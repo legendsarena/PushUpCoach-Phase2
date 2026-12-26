@@ -1,3 +1,4 @@
+
 import { startCamera, stopCamera, isLive } from "./camera.js?v=3";
 import { loadModel, startLoop, stopLoop, disposeModel } from "./pose.js?v=3";
 import { drawSkeleton, clearSkeleton } from "./skeleton.js?v=3";
@@ -42,9 +43,7 @@ const nameOf = (value) =>
 function speak(message) {
   if (!voiceEnabled || !message) return;
 
-  if (!("speechSynthesis" in window)) {
-    return;
-  }
+  if (!("speechSynthesis" in window)) return;
 
   window.speechSynthesis.cancel();
 
@@ -232,9 +231,18 @@ async function startTracking() {
     startLoop(
       video,
       (landmarks, now) => {
+        // Update the tracker for its normal status handling.
         const tracking = tracker.update(landmarks, now);
 
-        if (tracking.state === "detected") {
+        // Independently validate the latest camera frame.
+        const quality = assess(landmarks, false);
+
+        // Count only when both checks pass.
+        const safeToCount =
+          tracking.state === "detected" &&
+          quality.kind === "full";
+
+        if (safeToCount) {
           drawSkeleton(canvas, video, landmarks);
 
           const rep = counter.update(
@@ -255,16 +263,29 @@ async function startTracking() {
           announceTracking(tracking.state);
           announceRep(rep);
         } else {
+          // Do not count from an unreliable frame.
           clearSkeleton(canvas);
           counter.interrupt();
 
+          const displayState =
+            tracking.state === "detected"
+              ? "partial"
+              : tracking.state;
+
+          const warning =
+            quality.kind === "partial"
+              ? quality.hint
+              : quality.kind === "none"
+                ? "Body landmarks unavailable. Reposition yourself."
+                : tracking.message;
+
           showTracking(
-            tracking.state,
-            LABELS[tracking.state],
-            tracking.message
+            displayState,
+            LABELS[displayState] || "Tracking unavailable",
+            warning
           );
 
-          announceTracking(tracking.state);
+          announceTracking(displayState);
         }
       },
       (error) => {
@@ -332,18 +353,14 @@ async function start(wanted, retries = 0) {
   try {
     const opened = await open(wanted);
 
-    if (mine !== attempt) {
-      return;
-    }
+    if (mine !== attempt) return;
 
     if (!opened) {
       wantOn = false;
       return release("Camera did not start. Tap Start.");
     }
   } catch (error) {
-    if (mine !== attempt) {
-      return;
-    }
+    if (mine !== attempt) return;
 
     if (
       retries > 0 &&
@@ -365,9 +382,7 @@ async function start(wanted, retries = 0) {
     if (wasRunning && previous !== wanted) {
       restored = await open(previous).catch(() => false);
 
-      if (mine !== attempt) {
-        return;
-      }
+      if (mine !== attempt) return;
     }
 
     if (!restored) {
@@ -390,9 +405,7 @@ async function open(wanted) {
     cameraEnded
   );
 
-  if (!result) {
-    return false;
-  }
+  if (!result) return false;
 
   running = true;
   facing = result.facing;
@@ -429,7 +442,7 @@ async function keepAwake() {
       lock.release().catch(() => {});
     }
   } catch {
-    // Optional feature. Camera still works without it.
+    // Optional feature.
   }
 
   locking = false;
@@ -442,9 +455,7 @@ function pause() {
 }
 
 function resume() {
-  if (document.hidden || !wantOn || busy) {
-    return;
-  }
+  if (document.hidden || !wantOn || busy) return;
 
   if (!running) {
     start(facing, 3);
