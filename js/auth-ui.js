@@ -1,3 +1,4 @@
+import "./multiplayer.js";
 const screen = document.getElementById("authScreen");
 
 const guestButton = document.getElementById("guestButton");
