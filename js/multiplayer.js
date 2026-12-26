@@ -1,7 +1,7 @@
 import { supabase } from "./supabase.js";
 
 let searchTimer = null;
-let matchTimer = null;
+let stateTimer = null;
 let scoreTimer = null;
 let currentUserId = null;
 let currentMatchId = null;
@@ -34,9 +34,7 @@ function addStyles() {
     #multiplayerOverlay {
       position: fixed;
       z-index: 9999;
-      top: 8px;
-      left: 0;
-      right: 0;
+      inset: 8px 0 auto;
       display: flex;
       justify-content: center;
       padding: 8px;
@@ -49,7 +47,7 @@ function addStyles() {
       max-width: 390px;
       max-height: 82vh;
       overflow-y: auto;
-      background: rgba(8, 24, 15, .96);
+      background: rgba(8, 24, 15, .97);
       border: 1px solid #39744f;
       border-radius: 15px;
       padding: 16px;
@@ -154,8 +152,8 @@ function createMatchUI() {
   const button = document.createElement("button");
   button.id = "multiplayerButton";
   button.textContent = "1v1 Multiplayer";
-
   button.addEventListener("click", openMatchmaking);
+
   panel.appendChild(button);
 }
 
@@ -189,37 +187,26 @@ function openMatchmaking() {
 
       <div id="matchCountdown" hidden>60</div>
 
-      <button id="findMatchButton">
-        Find Opponent
-      </button>
-
-      <button id="readyMatchButton" hidden>
-        Ready
-      </button>
-
-      <button id="closeMatchButton">
-        Close
-      </button>
+      <button id="findMatchButton">Find Opponent</button>
+      <button id="readyMatchButton" hidden>Ready</button>
+      <button id="closeMatchButton">Close</button>
 
       <div id="matchHelp">
-        Keep your camera running. Start your push-ups only after
-        both players are ready and the countdown begins.
+        Keep your camera running. Start push-ups only after both
+        players are ready and the countdown begins.
       </div>
     </div>
   `;
 
   document.body.appendChild(overlay);
 
-  document
-    .getElementById("findMatchButton")
+  document.getElementById("findMatchButton")
     .addEventListener("click", startMatchmaking);
 
-  document
-    .getElementById("readyMatchButton")
+  document.getElementById("readyMatchButton")
     .addEventListener("click", readyForMatch);
 
-  document
-    .getElementById("closeMatchButton")
+  document.getElementById("closeMatchButton")
     .addEventListener("click", closeMatch);
 }
 
@@ -259,7 +246,7 @@ async function getCurrentUser() {
 }
 
 async function startMatchmaking() {
-  if (busy) return;
+  if (busy || currentMatchId) return;
 
   busy = true;
   setButton("findMatchButton", "Searching...", true);
@@ -271,40 +258,34 @@ async function startMatchmaking() {
 
     await checkForMatch();
 
-    if (!currentMatchId) {
+    if (!currentMatchId && !searchTimer) {
       searchTimer = setInterval(checkForMatch, 2500);
     }
   } catch (error) {
     console.error(error);
     setStatus("Matchmaking error: " + error.message);
     setButton("findMatchButton", "Try Again", false);
+  } finally {
     busy = false;
   }
 }
 
+// IMPORTANT: Check for an already-created match first.
 async function checkForMatch() {
   if (!currentUserId || currentMatchId) return;
 
   try {
-    // Recover an existing ready or active match first.
     const { data: existing, error: existingError } =
-      await supabase
-        .from("matches")
-        .select("id")
-        .or(
-          `player_one.eq.${currentUserId},player_two.eq.${currentUserId}`
-        )
-        .in("status", ["ready", "active"])
-        .order("created_at", { ascending: false })
-        .limit(1);
+      await supabase.rpc("find_existing_match");
 
     if (existingError) throw existingError;
 
-    if (existing?.length) {
-      await enterMatch(existing[0].id);
+    if (existing?.status === "matched" && existing.match_id) {
+      await enterMatch(existing.match_id);
       return;
     }
 
+    // Only enter matchmaking queue if no existing match exists.
     const { data, error } =
       await supabase.rpc("find_or_create_match");
 
@@ -351,7 +332,6 @@ async function readyForMatch() {
   busy = true;
   setButton("readyMatchButton", "Waiting...", true);
 
-  // Capture the local training count before the match begins.
   readyBaseline = getCount();
   lastSubmittedScore = 0;
 
@@ -397,23 +377,16 @@ function subscribeToMatch() {
         table: "matches",
         filter: "id=eq." + currentMatchId
       },
-      () => {
-        refreshMatchState();
-      }
+      () => refreshMatchState()
     )
     .subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        console.log("Match realtime connected.");
-      } else if (status === "CHANNEL_ERROR") {
-        console.warn("Realtime connection problem.");
-      }
+      console.log("Match realtime status:", status);
     });
 }
 
 function startStatePolling() {
-  if (matchTimer) clearInterval(matchTimer);
-
-  matchTimer = setInterval(refreshMatchState, 1000);
+  if (stateTimer) clearInterval(stateTimer);
+  stateTimer = setInterval(refreshMatchState, 1000);
 }
 
 async function refreshMatchState() {
@@ -426,7 +399,6 @@ async function refreshMatchState() {
     );
 
     if (error) throw error;
-
     if (!data) return;
 
     currentMatchState = data;
@@ -478,7 +450,7 @@ function renderMatchState(match) {
       );
     } else {
       setButton("readyMatchButton", "Ready", false);
-      setStatus("Opponent found. Press Ready when you're prepared.");
+      setStatus("Opponent found. Press Ready when prepared.");
     }
 
     return;
@@ -497,13 +469,11 @@ function renderMatchState(match) {
     stopScorePolling();
     stopCountdown();
 
-    const winner = match.winner_id;
-
-    if (!winner) {
+    if (!match.winner_id) {
       setStatus(
         `Match draw! Final score: ${myScore} - ${opponentScore}`
       );
-    } else if (winner === currentUserId) {
+    } else if (match.winner_id === currentUserId) {
       setStatus(
         `You won! Final score: ${myScore} - ${opponentScore}`
       );
@@ -527,7 +497,7 @@ function renderMatchState(match) {
 function startScorePolling() {
   if (scoreTimer) return;
 
-  scoreTimer = setInterval(submitLocalScore, 300);
+  scoreTimer = setInterval(submitLocalScore, 500);
   submitLocalScore();
 }
 
@@ -549,7 +519,6 @@ async function submitLocalScore() {
 
   const currentCount = getCount();
 
-  // Do not allow a training counter reset to create a negative score.
   if (currentCount < readyBaseline) return;
 
   const matchScore = currentCount - readyBaseline;
@@ -587,6 +556,7 @@ function updateCountdown() {
   ).getTime();
 
   const serverNow = Date.now() + serverOffset;
+
   const remaining = Math.max(
     0,
     Math.ceil((endTime - serverNow) / 1000)
@@ -599,9 +569,7 @@ function updateCountdown() {
     countdown.textContent = remaining;
   }
 
-  if (remaining <= 0) {
-    finishMatch();
-  }
+  if (remaining <= 0) finishMatch();
 }
 
 async function finishMatch() {
@@ -617,7 +585,6 @@ async function finishMatch() {
     );
 
     if (error) {
-      // Another player or a later poll may finish it.
       console.warn("Finish request:", error.message);
     }
 
@@ -631,7 +598,6 @@ async function finishMatch() {
 
 function stopCountdown() {
   const countdown = document.getElementById("matchCountdown");
-
   if (countdown) countdown.hidden = true;
 }
 
@@ -646,9 +612,9 @@ function stopMatchSystems() {
   stopSearch();
   stopScorePolling();
 
-  if (matchTimer) {
-    clearInterval(matchTimer);
-    matchTimer = null;
+  if (stateTimer) {
+    clearInterval(stateTimer);
+    stateTimer = null;
   }
 
   if (matchChannel) {
@@ -660,7 +626,6 @@ function stopMatchSystems() {
 async function closeMatch() {
   stopMatchSystems();
 
-  // Remove a queue entry only if this user is still waiting.
   if (currentUserId && !currentMatchId) {
     const { error } = await supabase
       .from("matchmaking_queue")
