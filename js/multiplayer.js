@@ -16,6 +16,7 @@ let lastSubmitAttempt = 0;
 let serverClockOffset = 0;
 let bridgeUnsubscribe = null;
 let matchState = null;
+let positionLostTimer = null;
 
 function createMatchUI() {
   if (document.getElementById("multiplayerButton")) return;
@@ -184,6 +185,13 @@ function getLocalCount() {
   return Number(state?.count || 0);
 }
 
+function stopPositionLostTimer() {
+  if (positionLostTimer) {
+    clearTimeout(positionLostTimer);
+    positionLostTimer = null;
+  }
+}
+
 function stopPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = null;
@@ -289,6 +297,8 @@ async function checkForMatch() {
 function enterMatch(id) {
   if (!id) return;
 
+  stopPositionLostTimer();
+
   matchId = id;
   searching = false;
   matchFinished = false;
@@ -357,6 +367,7 @@ async function sendReady() {
     setStatus("Ready. Preparing your camera...");
     await pollMatchState();
   } catch (error) {
+    console.error("READY RPC ERROR:", error);
     setStatus("Could not mark you ready");
     setContent(`<p>${escapeHTML(error.message)}</p>`);
   }
@@ -400,6 +411,7 @@ async function pollMatchState() {
       stopPolling();
     }
   } catch (error) {
+    console.error("MATCH STATE ERROR:", error);
     setStatus("Reconnecting to match...");
   } finally {
     pollBusy = false;
@@ -421,6 +433,7 @@ function updateReadyStatus(data) {
     setStatus("Opponent found");
   }
 }
+
 function updatePreparingStatus(data) {
   setStatus("Preparing both players...");
   setContent(`
@@ -431,26 +444,44 @@ function updatePreparingStatus(data) {
 
   handleCameraState(getBridgeState());
 }
+let lastPreparationAttempt = 0;
 
 function handleCameraState(state) {
   if (!matchId || matchFinished || !state) return;
   if (!readySent) return;
 
-  if (
-    currentMatchStatus === "preparing" &&
-    state.positionReady &&
-    !localPrepared
-  ) {
-    reportPrepared(true);
-  }
+  if (state.positionReady) {
+    stopPositionLostTimer();
 
-  if (
-    (currentMatchStatus === "preparing" ||
-     currentMatchStatus === "countdown") &&
+    if (
+      currentMatchStatus === "preparing" &&
+      !localPrepared
+    ) {
+      reportPrepared(true);
+    }
+  } else if (
     localPrepared &&
-    !state.positionReady
+    (currentMatchStatus === "preparing" ||
+     currentMatchStatus === "countdown")
   ) {
-    reportPrepared(false);
+    // Ignore brief tracking interruptions.
+    if (!positionLostTimer) {
+      positionLostTimer = setTimeout(() => {
+        positionLostTimer = null;
+
+        const latestState = getBridgeState();
+
+        if (
+          latestState &&
+          !latestState.positionReady &&
+          localPrepared &&
+          (currentMatchStatus === "preparing" ||
+           currentMatchStatus === "countdown")
+        ) {
+          reportPrepared(false);
+        }
+      }, 1500);
+    }
   }
 
   const message = document.getElementById("preparationMessage");
@@ -478,6 +509,11 @@ async function reportPrepared(prepared) {
     currentMatchStatus !== "countdown"
   ) return;
 
+  // Prevent repeated RPC attempts on every camera frame.
+  const now = Date.now();
+  if (now - lastPreparationAttempt < 2000) return;
+  lastPreparationAttempt = now;
+
   preparationBusy = true;
 
   try {
@@ -491,6 +527,8 @@ async function reportPrepared(prepared) {
 
     if (error) throw error;
 
+    console.log("PREPARATION RPC SUCCESS:", data);
+
     localPrepared = prepared;
 
     if (prepared) {
@@ -503,13 +541,25 @@ async function reportPrepared(prepared) {
 
     await pollMatchState();
   } catch (error) {
-    setStatus("Preparation check failed. Retrying...");
+    console.error("PREPARATION RPC ERROR:", error);
+
+    setStatus(
+      "Preparation failed: " +
+      (error.message || "Unknown error")
+    );
+
+    setContent(
+      `<p>${escapeHTML(error.message || "Unknown error")}</p>
+       <p>Keep your camera open and try again.</p>`
+    );
   } finally {
     preparationBusy = false;
   }
 }
 
 function updateCountdown(data) {
+  stopPositionLostTimer();
+
   const startTime = new Date(data.started_at).getTime();
   const serverNow = Date.now() + serverClockOffset;
   const seconds = Math.max(0, Math.ceil((startTime - serverNow) / 1000));
@@ -526,6 +576,8 @@ function updateCountdown(data) {
 }
 
 function updateActiveMatch(data) {
+  stopPositionLostTimer();
+
   const endTime = new Date(data.ends_at).getTime();
   const serverNow = Date.now() + serverClockOffset;
   const secondsLeft = Math.max(0, Math.ceil((endTime - serverNow) / 1000));
@@ -571,7 +623,10 @@ async function submitLocalScore() {
 
   if (!state || !state.canCount) {
     const message = document.getElementById("liveMatchMessage");
-    if (message) message.textContent = "Tracking unavailable. Score submissions paused.";
+    if (message) {
+      message.textContent =
+        "Tracking unavailable. Score submissions paused.";
+    }
     return;
   }
 
@@ -597,6 +652,7 @@ async function submitLocalScore() {
 
     submittedScore = nextScore;
   } catch (error) {
+    console.error("SCORE SUBMISSION ERROR:", error);
     // The next poll will retry the latest score.
   }
 }
@@ -617,6 +673,7 @@ async function finishMatch() {
       await pollMatchState();
     }
   } catch (error) {
+    console.error("FINISH MATCH ERROR:", error);
     setStatus("Waiting for match result...");
   }
 }
@@ -627,6 +684,7 @@ function showResult(data) {
   matchFinished = true;
   currentMatchStatus = "completed";
   stopPolling();
+  stopPositionLostTimer();
 
   if (bridgeUnsubscribe) {
     bridgeUnsubscribe();
@@ -672,6 +730,7 @@ function showResult(data) {
 
 function closeMatch() {
   stopPolling();
+  stopPositionLostTimer();
 
   if (bridgeUnsubscribe) {
     bridgeUnsubscribe();
