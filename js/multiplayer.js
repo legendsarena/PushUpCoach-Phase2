@@ -1,241 +1,222 @@
-
 import { supabase } from "./supabase.js";
 
 let pollTimer = null;
 let currentUserId = null;
 let searching = false;
 let pollBusy = false;
-
 let matchId = null;
 let matchFinished = false;
 let readySent = false;
-
+let localPrepared = false;
+let preparationBusy = false;
+let currentMatchStatus = null;
 let localBaseline = 0;
 let submittedScore = 0;
 let lastSubmitAttempt = 0;
 let serverClockOffset = 0;
+let bridgeUnsubscribe = null;
+let matchState = null;
 
 function createMatchUI() {
   if (document.getElementById("multiplayerButton")) return;
 
   const style = document.createElement("style");
-
   style.textContent = `
     #multiplayerButton {
-      min-height: 42px;
-      background: #173d29;
-      border: 1px solid #55e69a;
-      color: #55e69a;
-      border-radius: 10px;
-      font-weight: 700;
-      margin-top: 4px;
+      position: fixed;
+      right: 14px;
+      bottom: 18px;
+      z-index: 9000;
+      border: 0;
+      border-radius: 12px;
+      padding: 13px 18px;
+      background: #b7ff35;
+      color: #101510;
+      font-weight: 800;
+      font-size: 15px;
+      box-shadow: 0 4px 18px #0007;
     }
-
     #multiplayerOverlay {
       position: fixed;
       inset: 0;
-      z-index: 9999;
-      background: rgba(0,0,0,.90);
-      display: flex;
-      align-items: center;
+      z-index: 8999;
+      display: none;
+      align-items: flex-end;
       justify-content: center;
-      padding: 18px;
+      padding: 12px;
+      box-sizing: border-box;
+      background: transparent;
+      pointer-events: none;
     }
-
     #multiplayerCard {
-      width: 100%;
-      max-width: 390px;
-      max-height: 90vh;
+      width: min(100%, 440px);
+      max-height: 75vh;
       overflow-y: auto;
-      background: #0d1f16;
-      border: 1px solid #28583d;
+      box-sizing: border-box;
+      padding: 18px;
+      border: 1px solid #ffffff25;
       border-radius: 18px;
-      padding: 24px;
+      background: rgba(12,16,14,.94);
+      color: white;
       text-align: center;
-      color: #effaf3;
+      box-shadow: 0 8px 30px #0009;
+      pointer-events: auto;
     }
-
     #multiplayerCard h2 {
-      margin-bottom: 14px;
+      margin: 0 0 10px;
+      font-size: 21px;
     }
-
-    #matchStatus {
-      color: #55e69a;
-      min-height: 45px;
-      margin: 16px 0;
+    #multiplayerCard p {
+      margin: 8px 0;
+      color: #d4ddd5;
+      line-height: 1.45;
       overflow-wrap: anywhere;
     }
-
     #multiplayerCard button {
       width: 100%;
-      min-height: 46px;
       margin-top: 10px;
-      border-radius: 10px;
-      border: 1px solid #55e69a;
-      background: #173d29;
-      color: #55e69a;
-      font-weight: 700;
+      padding: 13px;
+      border: 0;
+      border-radius: 11px;
+      background: #b7ff35;
+      color: #101510;
+      font-weight: 800;
+      font-size: 15px;
     }
-
+    #multiplayerCard button.secondary {
+      background: #303a33;
+      color: white;
+    }
     #multiplayerCard button:disabled {
       opacity: .55;
     }
-
-    #matchTimer {
-      font-size: 48px;
-      font-weight: 800;
-      color: #55e69a;
-      margin: 18px 0;
-      font-variant-numeric: tabular-nums;
-    }
-
-    #matchScores {
+    #matchScore {
       display: flex;
       justify-content: space-around;
       gap: 12px;
-      margin: 20px 0;
-    }
-
-    .matchScoreBox {
-      flex: 1;
-      padding: 14px 8px;
-      border: 1px solid #28583d;
-      border-radius: 12px;
-      background: #10291c;
-    }
-
-    .matchScoreNumber {
-      font-size: 34px;
-      font-weight: 800;
-      color: #55e69a;
-    }
-
-    .matchScoreLabel {
-      font-size: 12px;
-      color: #b6cbbd;
-      margin-top: 5px;
-    }
-
-    #matchInstructions {
-      color: #c5d8cb;
-      font-size: 13px;
-      line-height: 1.6;
       margin: 14px 0;
+      font-size: 25px;
+      font-weight: 800;
+    }
+    #matchStatus {
+      color: #b7ff35 !important;
+      font-weight: 700;
     }
   `;
-
   document.head.appendChild(style);
 
   const button = document.createElement("button");
   button.id = "multiplayerButton";
-  button.textContent = "1v1 Multiplayer";
-
-  const panel = document.getElementById("panel");
-
-  if (!panel) {
-    console.error("Multiplayer: panel not found.");
-    return;
-  }
-
-  panel.appendChild(button);
-  button.addEventListener("click", openMatchmaking);
-}
-
-function openMatchmaking() {
-  if (document.getElementById("multiplayerOverlay")) return;
+  button.textContent = "Find 1v1";
+  document.body.appendChild(button);
 
   const overlay = document.createElement("div");
   overlay.id = "multiplayerOverlay";
-
   overlay.innerHTML = `
     <div id="multiplayerCard">
       <h2>1v1 Multiplayer</h2>
-      <p>Find another player for a 60-second match.</p>
-
-      <div id="matchStatus">
-        Ready to find an opponent.
-      </div>
-
-      <button id="findMatchButton">
-        Find Opponent
-      </button>
-
-      <button id="cancelMatchButton">
-        Close
-      </button>
+      <p id="matchStatus">Find another player for a 60-second match.</p>
+      <div id="matchContent"></div>
     </div>
   `;
-
   document.body.appendChild(overlay);
 
-  document
-    .getElementById("findMatchButton")
-    .addEventListener("click", startMatchmaking);
-
-  document
-    .getElementById("cancelMatchButton")
-    .addEventListener("click", closeMatchmaking);
+  button.addEventListener("click", openMatchmaking);
 }
 
-async function startMatchmaking() {
-  if (searching) return;
+function showOverlay() {
+  document.getElementById("multiplayerOverlay").style.display = "flex";
+}
 
+function hideOverlay() {
+  document.getElementById("multiplayerOverlay").style.display = "none";
+}
+
+function setStatus(message) {
+  const el = document.getElementById("matchStatus");
+  if (el) el.textContent = message;
+}
+
+function setContent(html) {
+  const el = document.getElementById("matchContent");
+  if (el) el.innerHTML = html;
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
+function getBridge() {
+  return window.PushUpCoachMatchBridge || null;
+}
+
+function getBridgeState() {
+  const bridge = getBridge();
+  return bridge && typeof bridge.getState === "function"
+    ? bridge.getState()
+    : null;
+}
+
+function getLocalCount() {
+  const state = getBridgeState();
+  return Number(state?.count || 0);
+}
+
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function startPolling() {
+  stopPolling();
+  pollTimer = setInterval(() => {
+    if (matchId) {
+      pollMatchState();
+    } else if (searching) {
+      checkForMatch();
+    }
+  }, 1500);
+}
+
+async function getCurrentUser() {
+  const { data, error } = await supabase.auth.getUser();
+  if (error) throw error;
+  if (!data.user) throw new Error("Please sign in first.");
+  currentUserId = data.user.id;
+  return currentUserId;
+}
+
+async function openMatchmaking() {
+  if (searching || matchId) {
+    showOverlay();
+    return;
+  }
+
+  showOverlay();
   searching = true;
-
-  const status = document.getElementById("matchStatus");
-  const findButton = document.getElementById("findMatchButton");
-
-  findButton.disabled = true;
-  status.textContent = "Connecting to matchmaking...";
+  matchFinished = false;
+  setStatus("Connecting...");
+  setContent("<p>Finding another player...</p>");
 
   try {
-    const { data: sessionData, error: sessionError } =
-      await supabase.auth.getSession();
+    await getCurrentUser();
 
-    if (sessionError) throw sessionError;
-
-    const user = sessionData.session?.user;
-
-    if (!user) {
-      throw new Error("Please sign in first.");
-    }
-
-    currentUserId = user.id;
-
-    status.textContent = "Searching for an opponent...";
-
-    const matched = await checkForMatch();
-
-    if (!matched && searching) {
-      pollTimer = setInterval(checkForMatch, 2000);
-    }
-
-  } catch (error) {
-    console.error("Matchmaking start error:", error);
-
-    status.textContent = "Connection problem: " + error.message;
-
-    searching = false;
-    findButton.disabled = false;
-  }
-}
-
-async function checkForMatch() {
-  if (!currentUserId || !searching || pollBusy) {
-    return false;
-  }
-
-  pollBusy = true;
-
-  try {
     const { data: existing, error: existingError } =
       await supabase.rpc("get_my_active_match");
 
     if (existingError) throw existingError;
 
-    if (existing?.status === "matched") {
-      enterMatch(existing.match_id);
-      return true;
+    const existingId = existing?.match_id || existing?.id;
+
+    if (existingId) {
+      enterMatch(existingId);
+      return;
     }
 
     const { data, error } =
@@ -243,30 +224,47 @@ async function checkForMatch() {
 
     if (error) throw error;
 
-    if (data?.status === "matched") {
-      enterMatch(data.match_id);
-      return true;
+    const foundId = data?.match_id || data?.id;
+
+    if (foundId) {
+      enterMatch(foundId);
+      return;
     }
 
-    const status = document.getElementById("matchStatus");
-
-    if (status && searching) {
-      status.textContent = "Waiting for another player...";
-    }
-
-    return false;
-
+    setStatus("Searching for an opponent...");
+    setContent("<p>Keep this screen open while we find a player.</p>");
+    startPolling();
+    await checkForMatch();
   } catch (error) {
-    console.error("Match discovery error:", error);
+    searching = false;
+    setStatus("Connection problem");
+    setContent(
+      `<p>${escapeHTML(error.message || "Could not connect.")}</p>
+       <button onclick="window.PushUpCoachRetryMatch()">Try again</button>`
+    );
+  }
+}
 
-    const status = document.getElementById("matchStatus");
+window.PushUpCoachRetryMatch = openMatchmaking;
 
-    if (status && searching) {
-      status.textContent = "Connection problem: " + error.message;
+async function checkForMatch() {
+  if (!searching || pollBusy) return;
+  pollBusy = true;
+
+  try {
+    const { data, error } =
+      await supabase.rpc("get_my_active_match");
+
+    if (error) throw error;
+
+    const foundId = data?.match_id || data?.id;
+
+    if (foundId) {
+      stopPolling();
+      enterMatch(foundId);
     }
-
-    return false;
-
+  } catch (error) {
+    setStatus("Still trying to connect...");
   } finally {
     pollBusy = false;
   }
@@ -275,66 +273,62 @@ async function checkForMatch() {
 function enterMatch(id) {
   if (!id) return;
 
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-
-  searching = false;
   matchId = id;
+  searching = false;
   matchFinished = false;
   readySent = false;
+  localPrepared = false;
+  preparationBusy = false;
+  currentMatchStatus = null;
+  localBaseline = getLocalCount();
   submittedScore = 0;
   lastSubmitAttempt = 0;
 
-  renderReadyScreen();
+  stopPolling();
 
-  console.log("Match joined:", matchId);
+  if (bridgeUnsubscribe) {
+    bridgeUnsubscribe();
+    bridgeUnsubscribe = null;
+  }
 
-  pollMatchState();
+  const bridge = getBridge();
+  if (bridge && typeof bridge.subscribe === "function") {
+    bridgeUnsubscribe = bridge.subscribe(handleCameraState);
+  }
 
-  pollTimer = setInterval(pollMatchState, 1000);
-}
+  setStatus("Opponent found!");
+  setContent(`
+    <p>Match ID: <strong>${escapeHTML(matchId)}</strong></p>
+    <p>Both players must prepare before the match begins.</p>
+    <button id="matchReadyButton">I'm Ready</button>
+  `);
 
-function renderReadyScreen() {
-  const card = document.getElementById("multiplayerCard");
-  if (!card) return;
-
-  card.innerHTML = `
-    <h2>Opponent found!</h2>
-
-    <div id="matchStatus">
-      Match ID: ${matchId}
-    </div>
-
-    <div id="matchInstructions">
-      <strong>Match instructions</strong><br>
-      1. Keep your camera running.<br>
-      2. Use standard push-up form.<br>
-      3. Only valid counted reps score.<br>
-      4. Both players must press Ready.<br>
-      5. The match lasts 60 seconds.
-    </div>
-
-    <button id="readyButton">
-      I'm Ready
-    </button>
-  `;
-
-  document
-    .getElementById("readyButton")
+  document.getElementById("matchReadyButton")
     .addEventListener("click", sendReady);
+
+  startPolling();
+  pollMatchState();
 }
 
 async function sendReady() {
-  if (!matchId || readySent || matchFinished) return;
+  if (!matchId || readySent) return;
 
-  const button = document.getElementById("readyButton");
-  const status = document.getElementById("matchStatus");
+  const bridge = getBridge();
 
-  button.disabled = true;
-  button.textContent = "Sending ready status...";
-  status.textContent = "Waiting for the other player...";
+  if (!bridge) {
+    setStatus("Camera system not ready");
+    return;
+  }
+
+  setStatus("Starting your camera...");
+  const cameraStarted = await bridge.startCamera();
+
+  if (!cameraStarted) {
+    setStatus("Camera is starting. Please try again.");
+    return;
+  }
+
+  setStatus("Connecting you to the match...");
 
   try {
     const { error } = await supabase.rpc("ready_up_match", {
@@ -344,21 +338,16 @@ async function sendReady() {
     if (error) throw error;
 
     readySent = true;
-    button.textContent = "You're Ready ✓";
-
+    setStatus("Ready. Preparing your camera...");
     await pollMatchState();
-
   } catch (error) {
-    console.error("Ready error:", error);
-
-    button.disabled = false;
-    button.textContent = "Try Again";
-    status.textContent = "Could not ready up: " + error.message;
+    setStatus("Could not mark you ready");
+    setContent(`<p>${escapeHTML(error.message)}</p>`);
   }
 }
 
 async function pollMatchState() {
-  if (!matchId || matchFinished || pollBusy) return;
+  if (!matchId || pollBusy || matchFinished) return;
 
   pollBusy = true;
 
@@ -368,187 +357,221 @@ async function pollMatchState() {
     });
 
     if (error) throw error;
+    if (!data) throw new Error("No match state returned.");
 
-    if (!data) throw new Error("Empty match response.");
+    matchState = data;
 
     if (data.server_time) {
       serverClockOffset =
         new Date(data.server_time).getTime() - Date.now();
     }
 
-    if (data.status === "completed") {
-      showFinalResult(data);
-      return;
-    }
-
-    if (data.status === "cancelled") {
-      showMatchMessage("This match was cancelled.");
-      return;
-    }
+    currentMatchStatus = data.status;
 
     if (data.status === "ready") {
       updateReadyStatus(data);
-      return;
+    } else if (data.status === "preparing") {
+      updatePreparingStatus(data);
+    } else if (data.status === "countdown") {
+      updateCountdown(data);
+    } else if (data.status === "active") {
+      updateActiveMatch(data);
+    } else if (data.status === "completed") {
+      showResult(data);
+    } else if (data.status === "cancelled") {
+      setStatus("Match cancelled");
+      setContent("<p>This match was cancelled.</p>");
+      stopPolling();
     }
-
-    if (data.status === "active") {
-      await updateActiveMatch(data);
-    }
-
   } catch (error) {
-    console.error("Match state error:", error);
-
-    const status = document.getElementById("matchStatus");
-
-    if (status && !matchFinished) {
-      status.textContent = "Reconnecting... " + error.message;
-    }
-
+    setStatus("Reconnecting to match...");
   } finally {
     pollBusy = false;
   }
 }
 
 function updateReadyStatus(data) {
-  const status = document.getElementById("matchStatus");
-  if (!status) return;
+  const meReady = data.player_one === currentUserId
+    ? data.player_one_ready
+    : data.player_two_ready;
 
-  const myReady =
-    data.player_one === currentUserId
-      ? data.player_one_ready
-      : data.player_two_ready;
-
-  const opponentReady =
-    data.player_one === currentUserId
-      ? data.player_two_ready
-      : data.player_one_ready;
-
-  if (myReady && opponentReady) {
-    status.textContent = "Both players ready! Starting...";
-  } else if (myReady) {
-    status.textContent = "You're ready. Waiting for opponent...";
-  } else if (opponentReady) {
-    status.textContent = "Opponent is ready. Press Ready!";
+  if (meReady) {
+    setStatus("You're ready. Waiting for opponent...");
+    setContent(`
+      <p>Match ID: ${escapeHTML(matchId)}</p>
+      <p>Keep your camera running.</p>
+      <p>Waiting for the other player to get ready.</p>
+    `);
   } else {
-    status.textContent = "Both players must press Ready.";
+    setStatus("Opponent found");
+  }
+}
+function updatePreparingStatus(data) {
+  setStatus("Preparing both players...");
+  setContent(`
+    <p>Match ID: ${escapeHTML(matchId)}</p>
+    <p>Your camera must detect your full body clearly.</p>
+    <p>Hold a stable push-up position for 2 seconds.</p>
+    <p id="preparationMessage">Checking camera...</p>
+  `);
+
+  handleCameraState(getBridgeState());
+}
+
+function handleCameraState(state) {
+  if (!matchId || matchFinished || !state) return;
+  if (!readySent) return;
+
+  if (
+    currentMatchStatus === "preparing" &&
+    state.positionReady &&
+    !localPrepared
+  ) {
+    reportPrepared(true);
+  }
+
+  if (
+    (currentMatchStatus === "preparing" ||
+     currentMatchStatus === "countdown") &&
+    localPrepared &&
+    !state.positionReady
+  ) {
+    reportPrepared(false);
+  }
+
+  const message = document.getElementById("preparationMessage");
+
+  if (message && currentMatchStatus === "preparing") {
+    if (state.positionReady) {
+      message.textContent = "Position stable. Waiting for opponent...";
+    } else if (state.modelReady && state.running) {
+      message.textContent = "Move back until your full body is visible.";
+    } else {
+      message.textContent = "Loading camera and pose model...";
+    }
   }
 }
 
-async function updateActiveMatch(data) {
-  const card = document.getElementById("multiplayerCard");
-  if (!card) return;
+async function reportPrepared(prepared) {
+  if (!matchId || preparationBusy || matchFinished) return;
+  if (!readySent) return;
 
-  if (!document.getElementById("matchTimer")) {
-    renderActiveScreen();
-    localBaseline = getLocalCount();
-    submittedScore = 0;
-  }
+  if (prepared && currentMatchStatus !== "preparing") return;
 
-  const myScore =
-    data.player_one === currentUserId
-      ? data.player_one_score
-      : data.player_two_score;
+  if (
+    !prepared &&
+    currentMatchStatus !== "preparing" &&
+    currentMatchStatus !== "countdown"
+  ) return;
 
-  const opponentScore =
-    data.player_one === currentUserId
-      ? data.player_two_score
-      : data.player_one_score;
+  preparationBusy = true;
 
-  const myScoreElement = document.getElementById("myMatchScore");
-  const opponentScoreElement =
-    document.getElementById("opponentMatchScore");
-
-  if (myScoreElement) {
-    myScoreElement.textContent = myScore ?? 0;
-  }
-
-  if (opponentScoreElement) {
-    opponentScoreElement.textContent = opponentScore ?? 0;
-  }
-
-  if (data.ends_at) {
-    const endTime = new Date(data.ends_at).getTime();
-    const serverNow = Date.now() + serverClockOffset;
-
-    const secondsLeft = Math.max(
-      0,
-      Math.ceil((endTime - serverNow) / 1000)
+  try {
+    const { data, error } = await supabase.rpc(
+      "set_match_prepared",
+      {
+        p_match_id: matchId,
+        p_prepared: prepared
+      }
     );
 
-    const timer = document.getElementById("matchTimer");
+    if (error) throw error;
 
-    if (timer) {
-      timer.textContent = secondsLeft;
+    localPrepared = prepared;
+
+    if (prepared) {
+      localBaseline = getLocalCount();
+      submittedScore = 0;
+      setStatus("Camera ready. Waiting for opponent...");
+    } else {
+      setStatus("Position lost. Stabilize again...");
     }
 
-    if (secondsLeft <= 0) {
-      await finishMatch();
-      return;
-    }
+    await pollMatchState();
+  } catch (error) {
+    setStatus("Preparation check failed. Retrying...");
+  } finally {
+    preparationBusy = false;
+  }
+}
+
+function updateCountdown(data) {
+  const startTime = new Date(data.started_at).getTime();
+  const serverNow = Date.now() + serverClockOffset;
+  const seconds = Math.max(0, Math.ceil((startTime - serverNow) / 1000));
+
+  setStatus("Both players ready");
+
+  setContent(`
+    <p>Match ID: ${escapeHTML(matchId)}</p>
+    <h2 style="font-size:52px;margin:12px 0;">
+      ${seconds > 0 ? seconds : "GO!"}
+    </h2>
+    <p>Get ready for your 60-second match.</p>
+  `);
+}
+
+function updateActiveMatch(data) {
+  const endTime = new Date(data.ends_at).getTime();
+  const serverNow = Date.now() + serverClockOffset;
+  const secondsLeft = Math.max(0, Math.ceil((endTime - serverNow) / 1000));
+
+  const myScore = data.player_one === currentUserId
+    ? Number(data.player_one_score || 0)
+    : Number(data.player_two_score || 0);
+
+  const opponentScore = data.player_one === currentUserId
+    ? Number(data.player_two_score || 0)
+    : Number(data.player_one_score || 0);
+
+  setStatus(secondsLeft > 0 ? "Match in progress" : "Finishing match...");
+
+  setContent(`
+    <p>Time remaining</p>
+    <h2 style="font-size:38px;margin:5px 0;">${secondsLeft}s</h2>
+    <div id="matchScore">
+      <div>
+        <div>You</div>
+        <div>${myScore}</div>
+      </div>
+      <div>
+        <div>Opponent</div>
+        <div>${opponentScore}</div>
+      </div>
+    </div>
+    <p id="liveMatchMessage">Only valid counted reps are submitted.</p>
+  `);
+
+  if (secondsLeft <= 0) {
+    finishMatch();
+    return;
   }
 
-  await submitNewRep();
+  submitLocalScore();
 }
 
-function renderActiveScreen() {
-  const card = document.getElementById("multiplayerCard");
-  if (!card) return;
+async function submitLocalScore() {
+  if (!matchId || matchFinished || currentMatchStatus !== "active") return;
 
-  card.innerHTML = `
-    <h2>Match in Progress</h2>
+  const state = getBridgeState();
 
-    <div id="matchStatus">
-      Complete valid push-ups!
-    </div>
+  if (!state || !state.canCount) {
+    const message = document.getElementById("liveMatchMessage");
+    if (message) message.textContent = "Tracking unavailable. Score submissions paused.";
+    return;
+  }
 
-    <div id="matchTimer">60</div>
+  const currentCount = Number(state.count || 0);
+  const score = Math.max(0, currentCount - localBaseline);
 
-    <div id="matchScores">
-      <div class="matchScoreBox">
-        <div class="matchScoreNumber" id="myMatchScore">0</div>
-        <div class="matchScoreLabel">YOUR SCORE</div>
-      </div>
-
-      <div class="matchScoreBox">
-        <div class="matchScoreNumber" id="opponentMatchScore">0</div>
-        <div class="matchScoreLabel">OPPONENT</div>
-      </div>
-    </div>
-
-    <div id="matchInstructions">
-      Keep your camera running and perform standard push-ups.
-      Only valid reps count.
-    </div>
-  `;
-}
-
-function getLocalCount() {
-  const element = document.getElementById("count");
-
-  if (!element) return 0;
-
-  const value = Number.parseInt(element.textContent, 10);
-
-  return Number.isFinite(value) ? value : 0;
-}
-
-async function submitNewRep() {
-  if (!matchId || matchFinished) return;
-
-  const localScore = Math.max(
-    0,
-    getLocalCount() - localBaseline
-  );
+  if (score <= submittedScore) return;
 
   const now = Date.now();
-
-  if (localScore <= submittedScore) return;
-  if (localScore > 100) return;
   if (now - lastSubmitAttempt < 550) return;
 
   lastSubmitAttempt = now;
 
-  const nextScore = submittedScore + 1;
+  const nextScore = Math.min(score, submittedScore + 1);
 
   try {
     const { error } = await supabase.rpc("submit_match_score", {
@@ -556,15 +579,11 @@ async function submitNewRep() {
       p_score: nextScore
     });
 
-    if (error) {
-      console.warn("Score update delayed:", error.message);
-      return;
-    }
+    if (error) throw error;
 
     submittedScore = nextScore;
-
   } catch (error) {
-    console.error("Score submission error:", error);
+    // The next poll will retry the latest score.
   }
 }
 
@@ -572,118 +591,89 @@ async function finishMatch() {
   if (!matchId || matchFinished) return;
 
   try {
-    const { error } = await supabase.rpc("finish_match", {
+    const { data, error } = await supabase.rpc("finish_match", {
       p_match_id: matchId
     });
 
-    if (error) {
-      console.error("Finish match error:", error);
-      return;
+    if (error) throw error;
+
+    if (data && data.status === "completed") {
+      showResult(data);
+    } else {
+      await pollMatchState();
     }
-
-    await pollMatchState();
-
   } catch (error) {
-    console.error("Finish error:", error);
+    setStatus("Waiting for match result...");
   }
 }
 
-function showFinalResult(data) {
+function showResult(data) {
   if (matchFinished) return;
 
   matchFinished = true;
+  currentMatchStatus = "completed";
+  stopPolling();
 
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+  if (bridgeUnsubscribe) {
+    bridgeUnsubscribe();
+    bridgeUnsubscribe = null;
   }
 
-  const myScore =
-    data.player_one === currentUserId
-      ? data.player_one_score
-      : data.player_two_score;
+  const myScore = data.player_one === currentUserId
+    ? Number(data.player_one_score || 0)
+    : Number(data.player_two_score || 0);
 
-  const opponentScore =
-    data.player_one === currentUserId
-      ? data.player_two_score
-      : data.player_one_score;
+  const opponentScore = data.player_one === currentUserId
+    ? Number(data.player_two_score || 0)
+    : Number(data.player_one_score || 0);
 
   let result = "It's a draw!";
 
   if (data.winner_id === currentUserId) {
-    result = "YOU WIN!";
+    result = "You won!";
   } else if (data.winner_id) {
-    result = "YOU LOST";
+    result = "Opponent won!";
   }
 
-  const card = document.getElementById("multiplayerCard");
-  if (!card) return;
+  setStatus("Match completed");
 
-  card.innerHTML = `
-    <h2>Match Finished</h2>
-
-    <div id="matchStatus">${result}</div>
-
-    <div id="matchScores">
-      <div class="matchScoreBox">
-        <div class="matchScoreNumber">${myScore ?? 0}</div>
-        <div class="matchScoreLabel">YOUR SCORE</div>
+  setContent(`
+    <h2 style="font-size:27px;">${result}</h2>
+    <div id="matchScore">
+      <div>
+        <div>You</div>
+        <div>${myScore}</div>
       </div>
-
-      <div class="matchScoreBox">
-        <div class="matchScoreNumber">${opponentScore ?? 0}</div>
-        <div class="matchScoreLabel">OPPONENT</div>
+      <div>
+        <div>Opponent</div>
+        <div>${opponentScore}</div>
       </div>
     </div>
+    <button id="matchCloseButton">Close</button>
+  `);
 
-    <button id="closeFinalButton">Close</button>
-  `;
-
-  document
-    .getElementById("closeFinalButton")
-    .addEventListener("click", closeMatchmaking);
+  document.getElementById("matchCloseButton")
+    .addEventListener("click", closeMatch);
 }
 
-function showMatchMessage(message) {
-  matchFinished = true;
+function closeMatch() {
+  stopPolling();
 
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+  if (bridgeUnsubscribe) {
+    bridgeUnsubscribe();
+    bridgeUnsubscribe = null;
   }
 
-  const status = document.getElementById("matchStatus");
-
-  if (status) status.textContent = message;
-}
-
-async function closeMatchmaking() {
-  if (searching && currentUserId) {
-    const { error } = await supabase
-      .from("matchmaking_queue")
-      .delete()
-      .eq("user_id", currentUserId);
-
-    if (error) {
-      console.error("Queue cancellation error:", error);
-    }
-  }
-
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
-
-  searching = false;
-  currentUserId = null;
   matchId = null;
+  searching = false;
   matchFinished = false;
   readySent = false;
-  pollBusy = false;
+  localPrepared = false;
+  preparationBusy = false;
+  currentMatchStatus = null;
+  matchState = null;
 
-  const overlay = document.getElementById("multiplayerOverlay");
-
-  if (overlay) overlay.remove();
+  hideOverlay();
 }
 
 createMatchUI();
