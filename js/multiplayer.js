@@ -36,69 +36,85 @@ function createMatchUI() {
       font-size: 15px;
       box-shadow: 0 4px 18px #0007;
     }
+
     #multiplayerOverlay {
       position: fixed;
       inset: 0;
       z-index: 8999;
       display: none;
-      align-items: flex-end;
+      align-items: flex-start;
       justify-content: center;
-      padding: 12px;
+      padding: 10px;
       box-sizing: border-box;
       background: transparent;
       pointer-events: none;
     }
+
     #multiplayerCard {
-      width: min(100%, 440px);
-      max-height: 75vh;
+      width: min(100%, 390px);
+      max-height: 34vh;
       overflow-y: auto;
       box-sizing: border-box;
-      padding: 18px;
-      border: 1px solid #ffffff25;
-      border-radius: 18px;
-      background: rgba(12,16,14,.94);
+      padding: 10px 14px;
+      border: 1px solid #ffffff30;
+      border-radius: 14px;
+      background: rgba(10,14,12,.78);
       color: white;
       text-align: center;
-      box-shadow: 0 8px 30px #0009;
+      box-shadow: 0 4px 18px #0007;
       pointer-events: auto;
+      backdrop-filter: blur(5px);
     }
+
     #multiplayerCard h2 {
-      margin: 0 0 10px;
-      font-size: 21px;
+      margin: 0 0 5px;
+      font-size: 17px;
     }
+
     #multiplayerCard p {
-      margin: 8px 0;
-      color: #d4ddd5;
-      line-height: 1.45;
+      margin: 5px 0;
+      color: #e0e8e1;
+      font-size: 13px;
+      line-height: 1.3;
       overflow-wrap: anywhere;
     }
+
     #multiplayerCard button {
       width: 100%;
-      margin-top: 10px;
-      padding: 13px;
+      margin-top: 7px;
+      padding: 10px;
       border: 0;
-      border-radius: 11px;
+      border-radius: 10px;
       background: #b7ff35;
       color: #101510;
       font-weight: 800;
-      font-size: 15px;
+      font-size: 14px;
     }
+
     #multiplayerCard button.secondary {
       background: #303a33;
       color: white;
     }
+
     #multiplayerCard button:disabled {
       opacity: .55;
     }
+
     #matchScore {
       display: flex;
       justify-content: space-around;
       gap: 12px;
-      margin: 14px 0;
-      font-size: 25px;
+      margin: 8px 0;
+      font-size: 21px;
       font-weight: 800;
     }
+
     #matchStatus {
+      color: #b7ff35 !important;
+      font-weight: 700;
+    }
+
+    #preparationMessage {
       color: #b7ff35 !important;
       font-weight: 700;
     }
@@ -399,8 +415,7 @@ function updateReadyStatus(data) {
     setStatus("You're ready. Waiting for opponent...");
     setContent(`
       <p>Match ID: ${escapeHTML(matchId)}</p>
-      <p>Keep your camera running.</p>
-      <p>Waiting for the other player to get ready.</p>
+      <p>Camera running. Waiting for the other player.</p>
     `);
   } else {
     setStatus("Opponent found");
@@ -410,7 +425,6 @@ function updatePreparingStatus(data) {
   setStatus("Preparing both players...");
   setContent(`
     <p>Match ID: ${escapeHTML(matchId)}</p>
-    <p>Your camera must detect your full body clearly.</p>
     <p>Hold a stable push-up position for 2 seconds.</p>
     <p id="preparationMessage">Checking camera...</p>
   `);
@@ -504,7 +518,7 @@ function updateCountdown(data) {
 
   setContent(`
     <p>Match ID: ${escapeHTML(matchId)}</p>
-    <h2 style="font-size:52px;margin:12px 0;">
+    <h2 style="font-size:42px;margin:5px 0;">
       ${seconds > 0 ? seconds : "GO!"}
     </h2>
     <p>Get ready for your 60-second match.</p>
@@ -528,7 +542,7 @@ function updateActiveMatch(data) {
 
   setContent(`
     <p>Time remaining</p>
-    <h2 style="font-size:38px;margin:5px 0;">${secondsLeft}s</h2>
+    <h2 style="font-size:32px;margin:3px 0;">${secondsLeft}s</h2>
     <div id="matchScore">
       <div>
         <div>You</div>
@@ -638,7 +652,7 @@ function showResult(data) {
   setStatus("Match completed");
 
   setContent(`
-    <h2 style="font-size:27px;">${result}</h2>
+    <h2 style="font-size:24px;">${result}</h2>
     <div id="matchScore">
       <div>
         <div>You</div>
