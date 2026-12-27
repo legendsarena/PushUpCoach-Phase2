@@ -1,4 +1,3 @@
-
 import { startCamera, stopCamera, isLive } from "./camera.js?v=3";
 import { loadModel, startLoop, stopLoop, disposeModel } from "./pose.js?v=3";
 import { drawSkeleton, clearSkeleton } from "./skeleton.js?v=3";
@@ -33,8 +32,131 @@ let locking = false;
 let voiceEnabled = false;
 let lastTrackingState = null;
 
+// Multiplayer camera bridge state.
+let modelReady = false;
+let canCount = false;
+let positionReady = false;
+let trackingState = "off";
+let qualityKind = "none";
+let stableSince = null;
+
+const readinessSubscribers = new Set();
+
 const nameOf = (value) =>
   value === "environment" ? "Rear" : "Front";
+
+// ------------------------------
+// MULTIPLAYER BRIDGE
+// ------------------------------
+
+function getBridgeState() {
+  return {
+    running,
+    busy,
+    modelReady,
+    canCount,
+    positionReady,
+    trackingState,
+    qualityKind,
+    count: Number(countText.textContent) || 0,
+    facing
+  };
+}
+
+function notifyBridge() {
+  const state = getBridgeState();
+
+  readinessSubscribers.forEach((callback) => {
+    try {
+      callback(state);
+    } catch (error) {
+      console.error("Multiplayer bridge callback:", error);
+    }
+  });
+
+  window.dispatchEvent(
+    new CustomEvent("pushupcoach:camera-state", {
+      detail: state
+    })
+  );
+}
+
+function resetReadiness() {
+  modelReady = false;
+  canCount = false;
+  positionReady = false;
+  trackingState = "off";
+  qualityKind = "none";
+  stableSince = null;
+
+  notifyBridge();
+}
+
+function updateReadiness(tracking, quality, safeToCount, now) {
+  trackingState = tracking.state;
+  qualityKind = quality.kind;
+  canCount = safeToCount;
+
+  if (!safeToCount) {
+    stableSince = null;
+    positionReady = false;
+    notifyBridge();
+    return;
+  }
+
+  if (stableSince === null) {
+    stableSince = now;
+  }
+
+  positionReady = now - stableSince >= 2000;
+
+  notifyBridge();
+}
+
+// This API is used by multiplayer.js.
+// It reuses the camera already owned by this file.
+window.PushUpCoachMatchBridge = {
+  startCamera: async () => {
+    if (running) {
+      return true;
+    }
+
+    if (busy) {
+      return false;
+    }
+
+    wantOn = true;
+    return start(facing);
+  },
+
+  stopCamera: () => {
+    wantOn = false;
+
+    if (running || busy) {
+      release("Camera off");
+    }
+  },
+
+  getState: getBridgeState,
+
+  subscribe: (callback) => {
+    if (typeof callback !== "function") {
+      return () => {};
+    }
+
+    readinessSubscribers.add(callback);
+
+    try {
+      callback(getBridgeState());
+    } catch (error) {
+      console.error(error);
+    }
+
+    return () => {
+      readinessSubscribers.delete(callback);
+    };
+  }
+};
 
 // ------------------------------
 // VOICE AGENT
@@ -186,6 +308,7 @@ function stopTracking() {
   counter.interrupt();
 
   lastTrackingState = null;
+  resetReadiness();
 
   showTracking(
     "off",
@@ -196,9 +319,12 @@ function stopTracking() {
 
 function trackingFailed(error) {
   console.error(error);
+
   disposeModel();
   clearSkeleton(canvas);
   counter.interrupt();
+
+  resetReadiness();
 
   speak("Tracking unavailable.");
 
@@ -211,6 +337,8 @@ function trackingFailed(error) {
 
 async function startTracking() {
   const mine = attempt;
+
+  resetReadiness();
 
   showTracking(
     "loading",
@@ -228,19 +356,25 @@ async function startTracking() {
     tracker.reset();
     counter.interrupt();
 
+    modelReady = true;
+    notifyBridge();
+
     startLoop(
       video,
       (landmarks, now) => {
-        // Update the tracker for its normal status handling.
         const tracking = tracker.update(landmarks, now);
-
-        // Independently validate the latest camera frame.
         const quality = assess(landmarks, false);
 
-        // Count only when both checks pass.
         const safeToCount =
           tracking.state === "detected" &&
           quality.kind === "full";
+
+        updateReadiness(
+          tracking,
+          quality,
+          safeToCount,
+          now
+        );
 
         if (safeToCount) {
           drawSkeleton(canvas, video, landmarks);
@@ -263,7 +397,6 @@ async function startTracking() {
           announceTracking(tracking.state);
           announceRep(rep);
         } else {
-          // Do not count from an unreliable frame.
           clearSkeleton(canvas);
           counter.interrupt();
 
@@ -295,6 +428,7 @@ async function startTracking() {
 
         forceCpu = true;
         disposeModel();
+        resetReadiness();
         startTracking();
       }
     );
@@ -325,6 +459,7 @@ function release(message) {
 
   showSize();
   render();
+  notifyBridge();
 }
 
 function cameraEnded() {
@@ -333,6 +468,10 @@ function cameraEnded() {
 }
 
 async function start(wanted, retries = 0) {
+  if (running) {
+    return true;
+  }
+
   const previous = facing;
   const wasRunning = running;
   const mine = ++attempt;
@@ -349,18 +488,20 @@ async function start(wanted, retries = 0) {
 
   showSize();
   render();
+  notifyBridge();
 
   try {
     const opened = await open(wanted);
 
-    if (mine !== attempt) return;
+    if (mine !== attempt) return false;
 
     if (!opened) {
       wantOn = false;
-      return release("Camera did not start. Tap Start.");
+      release("Camera did not start. Tap Start.");
+      return false;
     }
   } catch (error) {
-    if (mine !== attempt) return;
+    if (mine !== attempt) return false;
 
     if (
       retries > 0 &&
@@ -372,7 +513,7 @@ async function start(wanted, retries = 0) {
         return start(wanted, retries - 1);
       }
 
-      return;
+      return false;
     }
 
     facing = previous;
@@ -382,12 +523,13 @@ async function start(wanted, retries = 0) {
     if (wasRunning && previous !== wanted) {
       restored = await open(previous).catch(() => false);
 
-      if (mine !== attempt) return;
+      if (mine !== attempt) return false;
     }
 
     if (!restored) {
       wantOn = false;
-      return release(errorMessage(error));
+      release(errorMessage(error));
+      return false;
     }
 
     statusText.textContent =
@@ -396,6 +538,9 @@ async function start(wanted, retries = 0) {
 
   busy = false;
   render();
+  notifyBridge();
+
+  return running;
 }
 
 async function open(wanted) {
@@ -417,6 +562,8 @@ async function open(wanted) {
 
   showSize();
   keepAwake();
+  notifyBridge();
+
   startTracking();
 
   return true;
@@ -494,6 +641,7 @@ startButton.addEventListener("click", () => {
   }
 
   enterFullScreen();
+  wantOn = true;
   start(facing);
 });
 
@@ -568,3 +716,4 @@ voiceButton.textContent = "Voice Off";
 voiceButton.setAttribute("aria-pressed", "false");
 
 render();
+notifyBridge();
