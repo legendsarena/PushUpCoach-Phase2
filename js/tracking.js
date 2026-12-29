@@ -1,4 +1,5 @@
-// Reliable pose validation and stable tracking states.
+// PushUpCoach - Stable full-body tracking
+// Consistent landmark validation and camera positioning guidance.
 
 const SIDES = [
   {
@@ -25,6 +26,8 @@ const SIDES = [
 
 const HEAD = [0, 7, 8];
 
+const VISIBILITY = 0.60;
+
 const DELAY = {
   detected: 700,
   partial: 900,
@@ -46,8 +49,8 @@ function distance(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function validPoint(landmarks, index, threshold) {
-  const p = landmarks[index];
+function validPoint(landmarks, index) {
+  const p = landmarks?.[index];
 
   return Boolean(
     p &&
@@ -57,12 +60,22 @@ function validPoint(landmarks, index, threshold) {
     p.x <= 1 &&
     p.y >= 0 &&
     p.y <= 1 &&
-    (p.visibility ?? 0) >= threshold &&
+    (p.visibility ?? 0) >= VISIBILITY &&
     (p.presence ?? 1) >= 0.5
   );
 }
 
-function assessSide(landmarks, side, threshold) {
+function pointVisibility(landmarks, index) {
+  const p = landmarks?.[index];
+
+  if (!p || !Number.isFinite(p.visibility)) {
+    return 0;
+  }
+
+  return p.visibility;
+}
+
+function assessSide(landmarks, side) {
   const joints = [
     side.shoulder,
     side.elbow,
@@ -72,76 +85,54 @@ function assessSide(landmarks, side, threshold) {
     side.ankle
   ];
 
-  const visible = joints.filter((i) =>
-    validPoint(landmarks, i, threshold)
+  const visible = joints.filter(index =>
+    validPoint(landmarks, index)
   );
 
-  if (visible.length < 5) {
-    return { valid: false, score: visible.length };
+  if (visible.length < joints.length) {
+    return {
+      valid: false,
+      score: visible.length,
+      span: 0
+    };
   }
 
-  const [shoulder, elbow, wrist, hip, knee, ankle] =
-    joints.map((i) => landmarks[i]);
-
   const pairs = [
-    [shoulder, elbow],
-    [elbow, wrist],
-    [shoulder, hip],
-    [hip, knee],
-    [knee, ankle]
-  ];
-
-  // Reject implausibly tiny or disconnected body segments.
-  for (const [aIndex, bIndex] of [
     [side.shoulder, side.elbow],
     [side.elbow, side.wrist],
     [side.shoulder, side.hip],
     [side.hip, side.knee],
     [side.knee, side.ankle]
-  ]) {
-    if (
-      !validPoint(landmarks, aIndex, threshold) ||
-      !validPoint(landmarks, bIndex, threshold)
-    ) {
-      continue;
-    }
+  ];
 
+  for (const [aIndex, bIndex] of pairs) {
     const length = distance(
       landmarks[aIndex],
       landmarks[bIndex]
     );
 
     if (length < 0.015 || length > 0.45) {
-      return { valid: false, score: visible.length };
+      return {
+        valid: false,
+        score: visible.length,
+        span: 0
+      };
     }
   }
 
-  const required = [
-    side.shoulder,
-    side.elbow,
-    side.wrist,
-    side.hip,
-    side.knee,
-    side.ankle
-  ];
-
-  const complete = required.every((i) =>
-    validPoint(landmarks, i, threshold)
-  );
-
-  if (!complete) {
-    return { valid: false, score: visible.length };
-  }
-
-  const xs = required.map((i) => landmarks[i].x);
-  const ys = required.map((i) => landmarks[i].y);
+  const xs = joints.map(i => landmarks[i].x);
+  const ys = joints.map(i => landmarks[i].y);
 
   const width = Math.max(...xs) - Math.min(...xs);
   const height = Math.max(...ys) - Math.min(...ys);
   const span = Math.max(width, height);
 
   if (span < 0.25) {
-    return { valid: false, score: visible.length };
+    return {
+      valid: false,
+      score: visible.length,
+      span
+    };
   }
 
   return {
@@ -153,50 +144,56 @@ function assessSide(landmarks, side, threshold) {
 
 export function assess(landmarks, holding = false) {
   if (!landmarks || landmarks.length < 33) {
-    return { kind: "none", hint: "" };
-  }
-
-  const threshold = holding ? 0.5 : 0.65;
-
-  const results = SIDES.map((side) => ({
-    side,
-    result: assessSide(landmarks, side, threshold)
-  }));
-
-  results.sort(
-    (a, b) => b.result.score - a.result.score
-  );
-
-  const best = results[0];
-
-  if (!best.result.valid) {
     return {
-      kind: "partial",
-      hint: "Turn side-on and keep your full body visible."
+      kind: "none",
+      hint: "Move into the camera frame."
     };
   }
 
+  const results = SIDES.map(side => ({
+    side,
+    result: assessSide(landmarks, side)
+  }));
+
+  results.sort((a, b) => {
+    if (a.result.valid !== b.result.valid) {
+      return Number(b.result.valid) -
+        Number(a.result.valid);
+    }
+
+    return b.result.score - a.result.score;
+  });
+
+  const best = results[0];
   const side = best.side;
 
-  const headVisible = HEAD.some((i) =>
-    validPoint(landmarks, i, threshold)
+  const headVisible = HEAD.some(index =>
+    validPoint(landmarks, index)
   );
 
-  const footVisible = side.foot.some((i) =>
-    validPoint(landmarks, i, threshold)
+  const footVisible = side.foot.some(index =>
+    validPoint(landmarks, index)
   );
 
   if (!headVisible) {
     return {
       kind: "partial",
-      hint: "Move back so your head is visible."
+      hint: "Move back until your head is visible."
     };
   }
 
   if (!footVisible) {
     return {
       kind: "partial",
-      hint: "Move back so your feet are visible."
+      hint: "Move back until your feet are visible."
+    };
+  }
+
+  if (!best.result.valid) {
+    return {
+      kind: "partial",
+      hint:
+        "Turn sideways and keep your shoulder, elbow, wrist, hip, knee and ankle visible."
     };
   }
 
@@ -229,16 +226,16 @@ export function createTracker() {
   }
 
   function update(landmarks, now) {
-    const result = assess(
-      landmarks,
-      state === "detected"
-    );
+    const result = assess(landmarks);
 
     if (result.kind === "full") {
       lastFull = now;
     }
 
-    if (state === "lost" && now - lostAt >= LOST_FOR) {
+    if (
+      state === "lost" &&
+      now - lostAt >= LOST_FOR
+    ) {
       state = "searching";
       candidate = null;
       seenBody = false;
@@ -322,5 +319,8 @@ export function createTracker() {
 
   reset();
 
-  return { reset, update };
+  return {
+    reset,
+    update
+  };
 }
