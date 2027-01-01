@@ -10,7 +10,7 @@ let pollBusy = false;
 let matchId = null;
 let matchFinished = false;
 let finishBusy = false;
-let lastFinishAttempt = 0;
+let scoreBusy = false;
 
 let readySent = false;
 let localPrepared = false;
@@ -26,6 +26,7 @@ let bridgeUnsubscribe = null;
 let matchState = null;
 let positionLostTimer = null;
 let lastPreparationAttempt = 0;
+let screenMode = null;
 
 function createMatchUI() {
   if (document.getElementById("multiplayerButton")) return;
@@ -69,7 +70,7 @@ function createMatchUI() {
       padding: 12px 14px;
       border: 1px solid #ffffff30;
       border-radius: 14px;
-      background: rgba(10,14,12,.88);
+      background: rgba(10,14,12,.92);
       color: white;
       text-align: center;
       box-shadow: 0 4px 18px #0007;
@@ -196,6 +197,15 @@ function setContent(html) {
   if (el) el.innerHTML = html;
 }
 
+function showScreen(mode, status, html) {
+  setStatus(status);
+
+  if (screenMode !== mode) {
+    screenMode = mode;
+    setContent(html);
+  }
+}
+
 function escapeHTML(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;",
@@ -258,11 +268,9 @@ function startPolling() {
 }
 
 function startClock() {
-  stopClock();
+  if (clockTimer) return;
 
-  clockTimer = setInterval(() => {
-    updateVisibleClock();
-  }, 250);
+  clockTimer = setInterval(updateVisibleClock, 250);
 }
 
 function startScoreTimer() {
@@ -294,9 +302,13 @@ async function openMatchmaking() {
   showOverlay();
   searching = true;
   matchFinished = false;
+  screenMode = null;
 
-  setStatus("Connecting...");
-  setContent("<p>Finding another player...</p>");
+  showScreen(
+    "searching",
+    "Connecting...",
+    "<p>Finding another player...</p>"
+  );
 
   try {
     await getCurrentUser();
@@ -325,21 +337,27 @@ async function openMatchmaking() {
       return;
     }
 
-    setStatus("Searching for an opponent...");
-    setContent("<p>Keep this screen open while we find a player.</p>");
+    showScreen(
+      "searching",
+      "Searching for an opponent...",
+      "<p>Keep this screen open while we find a player.</p>"
+    );
 
     startPolling();
     await checkForMatch();
 
   } catch (error) {
     searching = false;
+    screenMode = null;
 
-    setStatus("Connection problem");
-
-    setContent(`
-      <p>${escapeHTML(error.message || "Could not connect.")}</p>
-      <button id="retryMatchButton">Try again</button>
-    `);
+    showScreen(
+      "search-error",
+      "Connection problem",
+      `
+        <p>${escapeHTML(error.message || "Could not connect.")}</p>
+        <button id="retryMatchButton">Try again</button>
+      `
+    );
 
     document.getElementById("retryMatchButton")
       ?.addEventListener("click", openMatchmaking);
@@ -384,7 +402,7 @@ function enterMatch(id) {
   searching = false;
   matchFinished = false;
   finishBusy = false;
-  lastFinishAttempt = 0;
+  scoreBusy = false;
 
   readySent = false;
   localPrepared = false;
@@ -395,6 +413,7 @@ function enterMatch(id) {
   submittedScore = 0;
   lastSubmitAttempt = 0;
   matchState = null;
+  screenMode = null;
 
   stopPolling();
 
@@ -409,13 +428,15 @@ function enterMatch(id) {
     bridgeUnsubscribe = bridge.subscribe(handleCameraState);
   }
 
-  setStatus("Opponent found!");
-
-  setContent(`
-    <p>Match ID: <strong>${escapeHTML(matchId)}</strong></p>
-    <p>Both players must prepare before the match begins.</p>
-    <button id="matchReadyButton">I'm Ready</button>
-  `);
+  showScreen(
+    "match-ready",
+    "Opponent found!",
+    `
+      <p>Match ID: <strong>${escapeHTML(matchId)}</strong></p>
+      <p>Both players must prepare before the match begins.</p>
+      <button id="matchReadyButton">I'm Ready</button>
+    `
+  );
 
   document.getElementById("matchReadyButton")
     ?.addEventListener("click", sendReady);
@@ -423,7 +444,6 @@ function enterMatch(id) {
   startPolling();
   pollMatchState();
 }
-
 async function sendReady() {
   if (!matchId || readySent) return;
 
@@ -465,6 +485,7 @@ async function sendReady() {
     setContent(`
       <p>${escapeHTML(error.message || "Please try again.")}</p>
     `);
+    screenMode = "ready-error";
   }
 }
 
@@ -508,9 +529,13 @@ async function pollMatchState() {
     } else if (data.status === "cancelled") {
       stopClock();
       stopScoreTimer();
-      setStatus("Match cancelled");
-      setContent("<p>This match was cancelled.</p>");
       stopPolling();
+
+      showScreen(
+        "cancelled",
+        "Match cancelled",
+        "<p>This match was cancelled.</p>"
+      );
     }
 
   } catch (error) {
@@ -528,12 +553,14 @@ function updateReadyStatus(data) {
     : data.player_two_ready;
 
   if (meReady) {
-    setStatus("You're ready. Waiting for opponent...");
-
-    setContent(`
-      <p>Match ID: ${escapeHTML(matchId)}</p>
-      <p>Camera running. Waiting for the other player.</p>
-    `);
+    showScreen(
+      "ready-wait",
+      "You're ready. Waiting for opponent...",
+      `
+        <p>Match ID: ${escapeHTML(matchId)}</p>
+        <p>Camera running. Waiting for the other player.</p>
+      `
+    );
   } else {
     setStatus("Opponent found");
   }
@@ -543,13 +570,15 @@ function updatePreparingStatus(data) {
   stopClock();
   stopScoreTimer();
 
-  setStatus("Preparing both players...");
-
-  setContent(`
-    <p>Match ID: ${escapeHTML(matchId)}</p>
-    <p>Hold a stable push-up position for 2 seconds.</p>
-    <p id="preparationMessage">Checking camera...</p>
-  `);
+  showScreen(
+    "preparing",
+    "Preparing both players...",
+    `
+      <p>Match ID: ${escapeHTML(matchId)}</p>
+      <p>Hold a stable push-up position for 2 seconds.</p>
+      <p id="preparationMessage">Checking camera...</p>
+    `
+  );
 
   handleCameraState(getBridgeState());
 }
@@ -658,6 +687,8 @@ async function reportPrepared(prepared) {
       <p>Keep your camera open and try again.</p>
     `);
 
+    screenMode = "preparation-error";
+
   } finally {
     preparationBusy = false;
   }
@@ -667,43 +698,48 @@ function updateCountdown(data) {
   stopPositionLostTimer();
   stopScoreTimer();
 
-  setStatus("Both players ready");
-
-  setContent(`
-    <p>Match ID: ${escapeHTML(matchId)}</p>
-    <p>Match starts in</p>
-    <div id="matchClock">5</div>
-    <p>Get ready for your 60-second match.</p>
-  `);
+  showScreen(
+    "countdown",
+    "Both players ready",
+    `
+      <p>Match ID: ${escapeHTML(matchId)}</p>
+      <p>Match starts in</p>
+      <div id="matchClock">5</div>
+      <p>Get ready for your 60-second match.</p>
+    `
+  );
 
   startClock();
   updateVisibleClock();
 }
+
 function updateActiveMatch(data) {
   stopPositionLostTimer();
 
-  setStatus("Match in progress");
+  showScreen(
+    "active",
+    "Match in progress",
+    `
+      <p>Match ID: ${escapeHTML(matchId)}</p>
+      <p>TIME REMAINING</p>
+      <div id="matchClock">60</div>
 
-  setContent(`
-    <p>Match ID: ${escapeHTML(matchId)}</p>
-    <p>TIME REMAINING</p>
-    <div id="matchClock">60</div>
-
-    <div id="matchScore">
-      <div>
-        You
-        <strong id="myMatchScore">0</strong>
+      <div id="matchScore">
+        <div>
+          You
+          <strong id="myMatchScore">0</strong>
+        </div>
+        <div>
+          Opponent
+          <strong id="opponentMatchScore">0</strong>
+        </div>
       </div>
-      <div>
-        Opponent
-        <strong id="opponentMatchScore">0</strong>
-      </div>
-    </div>
 
-    <p id="liveMatchMessage">
-      Only valid counted reps are submitted.
-    </p>
-  `);
+      <p id="liveMatchMessage">
+        Only valid counted reps are submitted.
+      </p>
+    `
+  );
 
   updateVisibleScores(data);
   startClock();
@@ -726,22 +762,21 @@ function updateVisibleScores(data) {
   if (mine) mine.textContent = myScore;
   if (theirs) theirs.textContent = opponentScore;
 }
-
 function updateVisibleClock() {
   if (!matchState || !matchId || matchFinished) return;
+
+  const serverNow = Date.now() + serverClockOffset;
+  const clock = document.getElementById("matchClock");
 
   if (currentMatchStatus === "countdown") {
     if (!matchState.started_at) return;
 
     const startTime = new Date(matchState.started_at).getTime();
-    const serverNow = Date.now() + serverClockOffset;
 
     const seconds = Math.max(
       0,
       Math.ceil((startTime - serverNow) / 1000)
     );
-
-    const clock = document.getElementById("matchClock");
 
     if (clock) {
       clock.textContent = seconds > 0 ? seconds : "GO!";
@@ -751,14 +786,11 @@ function updateVisibleClock() {
     if (!matchState.ends_at) return;
 
     const endTime = new Date(matchState.ends_at).getTime();
-    const serverNow = Date.now() + serverClockOffset;
 
     const seconds = Math.max(
       0,
       Math.ceil((endTime - serverNow) / 1000)
     );
-
-    const clock = document.getElementById("matchClock");
 
     if (clock) {
       clock.textContent = seconds;
@@ -772,7 +804,12 @@ function updateVisibleClock() {
 }
 
 async function submitLocalScore() {
-  if (!matchId || matchFinished || currentMatchStatus !== "active") return;
+  if (
+    !matchId ||
+    matchFinished ||
+    currentMatchStatus !== "active" ||
+    scoreBusy
+  ) return;
 
   const state = getBridgeState();
 
@@ -800,6 +837,8 @@ async function submitLocalScore() {
 
   const nextScore = Math.min(score, submittedScore + 1);
 
+  scoreBusy = true;
+
   try {
     const { error } = await supabase.rpc("submit_match_score", {
       p_match_id: matchId,
@@ -812,17 +851,15 @@ async function submitLocalScore() {
 
   } catch (error) {
     console.error("SCORE SUBMISSION ERROR:", error);
+
+  } finally {
+    scoreBusy = false;
   }
 }
 
 async function finishMatch() {
   if (!matchId || matchFinished || finishBusy) return;
 
-  const now = Date.now();
-
-  if (now - lastFinishAttempt < 2000) return;
-
-  lastFinishAttempt = now;
   finishBusy = true;
 
   try {
@@ -908,25 +945,29 @@ function showResult(data) {
     result = "OPPONENT WON!";
   }
 
-  setStatus("Match completed");
+  screenMode = "completed";
 
-  setContent(`
-    <div id="matchWinner">${result}</div>
+  showScreen(
+    "completed",
+    "Match completed",
+    `
+      <div id="matchWinner">${result}</div>
 
-    <div id="matchScore">
-      <div>
-        You
-        <strong>${myScore}</strong>
+      <div id="matchScore">
+        <div>
+          You
+          <strong>${myScore}</strong>
+        </div>
+        <div>
+          Opponent
+          <strong>${opponentScore}</strong>
+        </div>
       </div>
-      <div>
-        Opponent
-        <strong>${opponentScore}</strong>
-      </div>
-    </div>
 
-    <p>Final result</p>
-    <button id="matchCloseButton">Close</button>
-  `);
+      <p>Final result</p>
+      <button id="matchCloseButton">Close</button>
+    `
+  );
 
   document.getElementById("matchCloseButton")
     ?.addEventListener("click", closeMatch);
@@ -947,6 +988,7 @@ function closeMatch() {
   searching = false;
   matchFinished = false;
   finishBusy = false;
+  scoreBusy = false;
 
   readySent = false;
   localPrepared = false;
@@ -955,6 +997,7 @@ function closeMatch() {
 
   matchState = null;
   pollBusy = false;
+  screenMode = null;
 
   hideOverlay();
 }
