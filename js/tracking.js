@@ -1,5 +1,6 @@
-// PushUpCoach - Stable full-body tracking
-// Consistent landmark validation and camera positioning guidance.
+
+// PushUpCoach - Reliable full-body tracking.
+// Uses one consistent visibility threshold throughout tracking.
 
 const SIDES = [
   {
@@ -65,18 +66,8 @@ function validPoint(landmarks, index) {
   );
 }
 
-function pointVisibility(landmarks, index) {
-  const p = landmarks?.[index];
-
-  if (!p || !Number.isFinite(p.visibility)) {
-    return 0;
-  }
-
-  return p.visibility;
-}
-
 function assessSide(landmarks, side) {
-  const joints = [
+  const required = [
     side.shoulder,
     side.elbow,
     side.wrist,
@@ -85,16 +76,12 @@ function assessSide(landmarks, side) {
     side.ankle
   ];
 
-  const visible = joints.filter(index =>
-    validPoint(landmarks, index)
+  const visible = required.filter(
+    (i) => validPoint(landmarks, i)
   );
 
-  if (visible.length < joints.length) {
-    return {
-      valid: false,
-      score: visible.length,
-      span: 0
-    };
+  if (visible.length !== required.length) {
+    return { valid: false, score: visible.length };
   }
 
   const pairs = [
@@ -105,34 +92,23 @@ function assessSide(landmarks, side) {
     [side.knee, side.ankle]
   ];
 
-  for (const [aIndex, bIndex] of pairs) {
-    const length = distance(
-      landmarks[aIndex],
-      landmarks[bIndex]
-    );
+  for (const [a, b] of pairs) {
+    const length = distance(landmarks[a], landmarks[b]);
 
     if (length < 0.015 || length > 0.45) {
-      return {
-        valid: false,
-        score: visible.length,
-        span: 0
-      };
+      return { valid: false, score: visible.length };
     }
   }
 
-  const xs = joints.map(i => landmarks[i].x);
-  const ys = joints.map(i => landmarks[i].y);
+  const xs = required.map((i) => landmarks[i].x);
+  const ys = required.map((i) => landmarks[i].y);
 
   const width = Math.max(...xs) - Math.min(...xs);
   const height = Math.max(...ys) - Math.min(...ys);
   const span = Math.max(width, height);
 
   if (span < 0.25) {
-    return {
-      valid: false,
-      score: visible.length,
-      span
-    };
+    return { valid: false, score: visible.length };
   }
 
   return {
@@ -142,58 +118,50 @@ function assessSide(landmarks, side) {
   };
 }
 
-export function assess(landmarks, holding = false) {
+export function assess(landmarks) {
   if (!landmarks || landmarks.length < 33) {
-    return {
-      kind: "none",
-      hint: "Move into the camera frame."
-    };
+    return { kind: "none", hint: "" };
   }
 
-  const results = SIDES.map(side => ({
+  const results = SIDES.map((side) => ({
     side,
     result: assessSide(landmarks, side)
   }));
 
-  results.sort((a, b) => {
-    if (a.result.valid !== b.result.valid) {
-      return Number(b.result.valid) -
-        Number(a.result.valid);
-    }
-
-    return b.result.score - a.result.score;
-  });
-
-  const best = results[0];
-  const side = best.side;
-
-  const headVisible = HEAD.some(index =>
-    validPoint(landmarks, index)
+  results.sort(
+    (a, b) => b.result.score - a.result.score
   );
 
-  const footVisible = side.foot.some(index =>
-    validPoint(landmarks, index)
+  const best = results[0];
+
+  if (!best.result.valid) {
+    return {
+      kind: "partial",
+      hint: "Turn side-on and keep your full body visible."
+    };
+  }
+
+  const side = best.side;
+
+  const headVisible = HEAD.some(
+    (i) => validPoint(landmarks, i)
+  );
+
+  const footVisible = side.foot.some(
+    (i) => validPoint(landmarks, i)
   );
 
   if (!headVisible) {
     return {
       kind: "partial",
-      hint: "Move back until your head is visible."
+      hint: "Move back so your head is visible."
     };
   }
 
   if (!footVisible) {
     return {
       kind: "partial",
-      hint: "Move back until your feet are visible."
-    };
-  }
-
-  if (!best.result.valid) {
-    return {
-      kind: "partial",
-      hint:
-        "Turn sideways and keep your shoulder, elbow, wrist, hip, knee and ankle visible."
+      hint: "Move back so your feet are visible."
     };
   }
 
@@ -232,10 +200,7 @@ export function createTracker() {
       lastFull = now;
     }
 
-    if (
-      state === "lost" &&
-      now - lostAt >= LOST_FOR
-    ) {
+    if (state === "lost" && now - lostAt >= LOST_FOR) {
       state = "searching";
       candidate = null;
       seenBody = false;
@@ -319,8 +284,5 @@ export function createTracker() {
 
   reset();
 
-  return {
-    reset,
-    update
-  };
+  return { reset, update };
 }
