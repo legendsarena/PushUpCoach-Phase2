@@ -1,27 +1,37 @@
 import { supabase } from "./supabase.js";
 
 let pollTimer = null;
+let clockTimer = null;
+let scoreTimer = null;
+
 let currentUserId = null;
 let searching = false;
 let pollBusy = false;
 let matchId = null;
 let matchFinished = false;
+let finishBusy = false;
+let lastFinishAttempt = 0;
+
 let readySent = false;
 let localPrepared = false;
 let preparationBusy = false;
 let currentMatchStatus = null;
+
 let localBaseline = 0;
 let submittedScore = 0;
 let lastSubmitAttempt = 0;
+
 let serverClockOffset = 0;
 let bridgeUnsubscribe = null;
 let matchState = null;
 let positionLostTimer = null;
+let lastPreparationAttempt = 0;
 
 function createMatchUI() {
   if (document.getElementById("multiplayerButton")) return;
 
   const style = document.createElement("style");
+
   style.textContent = `
     #multiplayerButton {
       position: fixed;
@@ -53,37 +63,37 @@ function createMatchUI() {
 
     #multiplayerCard {
       width: min(100%, 390px);
-      max-height: 34vh;
+      max-height: 48vh;
       overflow-y: auto;
       box-sizing: border-box;
-      padding: 10px 14px;
+      padding: 12px 14px;
       border: 1px solid #ffffff30;
       border-radius: 14px;
-      background: rgba(10,14,12,.78);
+      background: rgba(10,14,12,.88);
       color: white;
       text-align: center;
       box-shadow: 0 4px 18px #0007;
       pointer-events: auto;
-      backdrop-filter: blur(5px);
+      backdrop-filter: blur(7px);
     }
 
     #multiplayerCard h2 {
-      margin: 0 0 5px;
-      font-size: 17px;
+      margin: 0 0 6px;
+      font-size: 18px;
     }
 
     #multiplayerCard p {
-      margin: 5px 0;
+      margin: 6px 0;
       color: #e0e8e1;
       font-size: 13px;
-      line-height: 1.3;
+      line-height: 1.35;
       overflow-wrap: anywhere;
     }
 
     #multiplayerCard button {
       width: 100%;
-      margin-top: 7px;
-      padding: 10px;
+      margin-top: 8px;
+      padding: 11px;
       border: 0;
       border-radius: 10px;
       background: #b7ff35;
@@ -105,9 +115,25 @@ function createMatchUI() {
       display: flex;
       justify-content: space-around;
       gap: 12px;
-      margin: 8px 0;
-      font-size: 21px;
-      font-weight: 800;
+      margin: 10px 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    #matchScore strong {
+      display: block;
+      margin-top: 3px;
+      font-size: 30px;
+      color: #b7ff35;
+    }
+
+    #matchClock {
+      margin: 5px 0;
+      font-size: 38px;
+      line-height: 1.1;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      color: #b7ff35;
     }
 
     #matchStatus {
@@ -119,7 +145,15 @@ function createMatchUI() {
       color: #b7ff35 !important;
       font-weight: 700;
     }
+
+    #matchWinner {
+      font-size: 25px;
+      font-weight: 900;
+      color: #b7ff35;
+      margin: 8px 0;
+    }
   `;
+
   document.head.appendChild(style);
 
   const button = document.createElement("button");
@@ -129,6 +163,7 @@ function createMatchUI() {
 
   const overlay = document.createElement("div");
   overlay.id = "multiplayerOverlay";
+
   overlay.innerHTML = `
     <div id="multiplayerCard">
       <h2>1v1 Multiplayer</h2>
@@ -136,17 +171,19 @@ function createMatchUI() {
       <div id="matchContent"></div>
     </div>
   `;
-  document.body.appendChild(overlay);
 
+  document.body.appendChild(overlay);
   button.addEventListener("click", openMatchmaking);
 }
 
 function showOverlay() {
-  document.getElementById("multiplayerOverlay").style.display = "flex";
+  const el = document.getElementById("multiplayerOverlay");
+  if (el) el.style.display = "flex";
 }
 
 function hideOverlay() {
-  document.getElementById("multiplayerOverlay").style.display = "none";
+  const el = document.getElementById("multiplayerOverlay");
+  if (el) el.style.display = "none";
 }
 
 function setStatus(message) {
@@ -175,6 +212,7 @@ function getBridge() {
 
 function getBridgeState() {
   const bridge = getBridge();
+
   return bridge && typeof bridge.getState === "function"
     ? bridge.getState()
     : null;
@@ -197,21 +235,52 @@ function stopPolling() {
   pollTimer = null;
 }
 
+function stopClock() {
+  if (clockTimer) clearInterval(clockTimer);
+  clockTimer = null;
+}
+
+function stopScoreTimer() {
+  if (scoreTimer) clearInterval(scoreTimer);
+  scoreTimer = null;
+}
+
 function startPolling() {
   stopPolling();
+
   pollTimer = setInterval(() => {
     if (matchId) {
       pollMatchState();
     } else if (searching) {
       checkForMatch();
     }
-  }, 1500);
+  }, 1200);
+}
+
+function startClock() {
+  stopClock();
+
+  clockTimer = setInterval(() => {
+    updateVisibleClock();
+  }, 250);
+}
+
+function startScoreTimer() {
+  if (scoreTimer) return;
+
+  scoreTimer = setInterval(() => {
+    if (currentMatchStatus === "active") {
+      submitLocalScore();
+    }
+  }, 550);
 }
 
 async function getCurrentUser() {
   const { data, error } = await supabase.auth.getUser();
+
   if (error) throw error;
   if (!data.user) throw new Error("Please sign in first.");
+
   currentUserId = data.user.id;
   return currentUserId;
 }
@@ -225,6 +294,7 @@ async function openMatchmaking() {
   showOverlay();
   searching = true;
   matchFinished = false;
+
   setStatus("Connecting...");
   setContent("<p>Finding another player...</p>");
 
@@ -257,22 +327,28 @@ async function openMatchmaking() {
 
     setStatus("Searching for an opponent...");
     setContent("<p>Keep this screen open while we find a player.</p>");
+
     startPolling();
     await checkForMatch();
+
   } catch (error) {
     searching = false;
+
     setStatus("Connection problem");
-    setContent(
-      `<p>${escapeHTML(error.message || "Could not connect.")}</p>
-       <button onclick="window.PushUpCoachRetryMatch()">Try again</button>`
-    );
+
+    setContent(`
+      <p>${escapeHTML(error.message || "Could not connect.")}</p>
+      <button id="retryMatchButton">Try again</button>
+    `);
+
+    document.getElementById("retryMatchButton")
+      ?.addEventListener("click", openMatchmaking);
   }
 }
 
-window.PushUpCoachRetryMatch = openMatchmaking;
-
 async function checkForMatch() {
   if (!searching || pollBusy) return;
+
   pollBusy = true;
 
   try {
@@ -287,8 +363,11 @@ async function checkForMatch() {
       stopPolling();
       enterMatch(foundId);
     }
+
   } catch (error) {
+    console.error("MATCH SEARCH ERROR:", error);
     setStatus("Still trying to connect...");
+
   } finally {
     pollBusy = false;
   }
@@ -298,17 +377,24 @@ function enterMatch(id) {
   if (!id) return;
 
   stopPositionLostTimer();
+  stopClock();
+  stopScoreTimer();
 
   matchId = id;
   searching = false;
   matchFinished = false;
+  finishBusy = false;
+  lastFinishAttempt = 0;
+
   readySent = false;
   localPrepared = false;
   preparationBusy = false;
   currentMatchStatus = null;
+
   localBaseline = getLocalCount();
   submittedScore = 0;
   lastSubmitAttempt = 0;
+  matchState = null;
 
   stopPolling();
 
@@ -318,11 +404,13 @@ function enterMatch(id) {
   }
 
   const bridge = getBridge();
+
   if (bridge && typeof bridge.subscribe === "function") {
     bridgeUnsubscribe = bridge.subscribe(handleCameraState);
   }
 
   setStatus("Opponent found!");
+
   setContent(`
     <p>Match ID: <strong>${escapeHTML(matchId)}</strong></p>
     <p>Both players must prepare before the match begins.</p>
@@ -330,7 +418,7 @@ function enterMatch(id) {
   `);
 
   document.getElementById("matchReadyButton")
-    .addEventListener("click", sendReady);
+    ?.addEventListener("click", sendReady);
 
   startPolling();
   pollMatchState();
@@ -347,16 +435,17 @@ async function sendReady() {
   }
 
   setStatus("Starting your camera...");
-  const cameraStarted = await bridge.startCamera();
-
-  if (!cameraStarted) {
-    setStatus("Camera is starting. Please try again.");
-    return;
-  }
-
-  setStatus("Connecting you to the match...");
 
   try {
+    const cameraStarted = await bridge.startCamera();
+
+    if (!cameraStarted) {
+      setStatus("Camera is starting. Please try again.");
+      return;
+    }
+
+    setStatus("Connecting you to the match...");
+
     const { error } = await supabase.rpc("ready_up_match", {
       p_match_id: matchId
     });
@@ -364,12 +453,18 @@ async function sendReady() {
     if (error) throw error;
 
     readySent = true;
+
     setStatus("Ready. Preparing your camera...");
     await pollMatchState();
+
   } catch (error) {
-    console.error("READY RPC ERROR:", error);
+    console.error("READY ERROR:", error);
+
     setStatus("Could not mark you ready");
-    setContent(`<p>${escapeHTML(error.message)}</p>`);
+
+    setContent(`
+      <p>${escapeHTML(error.message || "Please try again.")}</p>
+    `);
   }
 }
 
@@ -397,22 +492,31 @@ async function pollMatchState() {
 
     if (data.status === "ready") {
       updateReadyStatus(data);
+
     } else if (data.status === "preparing") {
       updatePreparingStatus(data);
+
     } else if (data.status === "countdown") {
       updateCountdown(data);
+
     } else if (data.status === "active") {
       updateActiveMatch(data);
+
     } else if (data.status === "completed") {
       showResult(data);
+
     } else if (data.status === "cancelled") {
+      stopClock();
+      stopScoreTimer();
       setStatus("Match cancelled");
       setContent("<p>This match was cancelled.</p>");
       stopPolling();
     }
+
   } catch (error) {
     console.error("MATCH STATE ERROR:", error);
     setStatus("Reconnecting to match...");
+
   } finally {
     pollBusy = false;
   }
@@ -425,6 +529,7 @@ function updateReadyStatus(data) {
 
   if (meReady) {
     setStatus("You're ready. Waiting for opponent...");
+
     setContent(`
       <p>Match ID: ${escapeHTML(matchId)}</p>
       <p>Camera running. Waiting for the other player.</p>
@@ -435,7 +540,11 @@ function updateReadyStatus(data) {
 }
 
 function updatePreparingStatus(data) {
+  stopClock();
+  stopScoreTimer();
+
   setStatus("Preparing both players...");
+
   setContent(`
     <p>Match ID: ${escapeHTML(matchId)}</p>
     <p>Hold a stable push-up position for 2 seconds.</p>
@@ -444,7 +553,6 @@ function updatePreparingStatus(data) {
 
   handleCameraState(getBridgeState());
 }
-let lastPreparationAttempt = 0;
 
 function handleCameraState(state) {
   if (!matchId || matchFinished || !state) return;
@@ -459,12 +567,14 @@ function handleCameraState(state) {
     ) {
       reportPrepared(true);
     }
+
   } else if (
     localPrepared &&
-    (currentMatchStatus === "preparing" ||
-     currentMatchStatus === "countdown")
+    (
+      currentMatchStatus === "preparing" ||
+      currentMatchStatus === "countdown"
+    )
   ) {
-    // Ignore brief tracking interruptions.
     if (!positionLostTimer) {
       positionLostTimer = setTimeout(() => {
         positionLostTimer = null;
@@ -475,8 +585,10 @@ function handleCameraState(state) {
           latestState &&
           !latestState.positionReady &&
           localPrepared &&
-          (currentMatchStatus === "preparing" ||
-           currentMatchStatus === "countdown")
+          (
+            currentMatchStatus === "preparing" ||
+            currentMatchStatus === "countdown"
+          )
         ) {
           reportPrepared(false);
         }
@@ -509,25 +621,20 @@ async function reportPrepared(prepared) {
     currentMatchStatus !== "countdown"
   ) return;
 
-  // Prevent repeated RPC attempts on every camera frame.
   const now = Date.now();
+
   if (now - lastPreparationAttempt < 2000) return;
   lastPreparationAttempt = now;
 
   preparationBusy = true;
 
   try {
-    const { data, error } = await supabase.rpc(
-      "set_match_prepared",
-      {
-        p_match_id: matchId,
-        p_prepared: prepared
-      }
-    );
+    const { error } = await supabase.rpc("set_match_prepared", {
+      p_match_id: matchId,
+      p_prepared: prepared
+    });
 
     if (error) throw error;
-
-    console.log("PREPARATION RPC SUCCESS:", data);
 
     localPrepared = prepared;
 
@@ -540,18 +647,17 @@ async function reportPrepared(prepared) {
     }
 
     await pollMatchState();
+
   } catch (error) {
     console.error("PREPARATION RPC ERROR:", error);
 
-    setStatus(
-      "Preparation failed: " +
-      (error.message || "Unknown error")
-    );
+    setStatus("Preparation failed");
 
-    setContent(
-      `<p>${escapeHTML(error.message || "Unknown error")}</p>
-       <p>Keep your camera open and try again.</p>`
-    );
+    setContent(`
+      <p>${escapeHTML(error.message || "Unknown error")}</p>
+      <p>Keep your camera open and try again.</p>
+    `);
+
   } finally {
     preparationBusy = false;
   }
@@ -559,29 +665,53 @@ async function reportPrepared(prepared) {
 
 function updateCountdown(data) {
   stopPositionLostTimer();
-
-  const startTime = new Date(data.started_at).getTime();
-  const serverNow = Date.now() + serverClockOffset;
-  const seconds = Math.max(0, Math.ceil((startTime - serverNow) / 1000));
+  stopScoreTimer();
 
   setStatus("Both players ready");
 
   setContent(`
     <p>Match ID: ${escapeHTML(matchId)}</p>
-    <h2 style="font-size:42px;margin:5px 0;">
-      ${seconds > 0 ? seconds : "GO!"}
-    </h2>
+    <p>Match starts in</p>
+    <div id="matchClock">5</div>
     <p>Get ready for your 60-second match.</p>
   `);
-}
 
+  startClock();
+  updateVisibleClock();
+}
 function updateActiveMatch(data) {
   stopPositionLostTimer();
 
-  const endTime = new Date(data.ends_at).getTime();
-  const serverNow = Date.now() + serverClockOffset;
-  const secondsLeft = Math.max(0, Math.ceil((endTime - serverNow) / 1000));
+  setStatus("Match in progress");
 
+  setContent(`
+    <p>Match ID: ${escapeHTML(matchId)}</p>
+    <p>TIME REMAINING</p>
+    <div id="matchClock">60</div>
+
+    <div id="matchScore">
+      <div>
+        You
+        <strong id="myMatchScore">0</strong>
+      </div>
+      <div>
+        Opponent
+        <strong id="opponentMatchScore">0</strong>
+      </div>
+    </div>
+
+    <p id="liveMatchMessage">
+      Only valid counted reps are submitted.
+    </p>
+  `);
+
+  updateVisibleScores(data);
+  startClock();
+  startScoreTimer();
+  updateVisibleClock();
+}
+
+function updateVisibleScores(data) {
   const myScore = data.player_one === currentUserId
     ? Number(data.player_one_score || 0)
     : Number(data.player_two_score || 0);
@@ -590,30 +720,55 @@ function updateActiveMatch(data) {
     ? Number(data.player_two_score || 0)
     : Number(data.player_one_score || 0);
 
-  setStatus(secondsLeft > 0 ? "Match in progress" : "Finishing match...");
+  const mine = document.getElementById("myMatchScore");
+  const theirs = document.getElementById("opponentMatchScore");
 
-  setContent(`
-    <p>Time remaining</p>
-    <h2 style="font-size:32px;margin:3px 0;">${secondsLeft}s</h2>
-    <div id="matchScore">
-      <div>
-        <div>You</div>
-        <div>${myScore}</div>
-      </div>
-      <div>
-        <div>Opponent</div>
-        <div>${opponentScore}</div>
-      </div>
-    </div>
-    <p id="liveMatchMessage">Only valid counted reps are submitted.</p>
-  `);
+  if (mine) mine.textContent = myScore;
+  if (theirs) theirs.textContent = opponentScore;
+}
 
-  if (secondsLeft <= 0) {
-    finishMatch();
-    return;
+function updateVisibleClock() {
+  if (!matchState || !matchId || matchFinished) return;
+
+  if (currentMatchStatus === "countdown") {
+    if (!matchState.started_at) return;
+
+    const startTime = new Date(matchState.started_at).getTime();
+    const serverNow = Date.now() + serverClockOffset;
+
+    const seconds = Math.max(
+      0,
+      Math.ceil((startTime - serverNow) / 1000)
+    );
+
+    const clock = document.getElementById("matchClock");
+
+    if (clock) {
+      clock.textContent = seconds > 0 ? seconds : "GO!";
+    }
+
+  } else if (currentMatchStatus === "active") {
+    if (!matchState.ends_at) return;
+
+    const endTime = new Date(matchState.ends_at).getTime();
+    const serverNow = Date.now() + serverClockOffset;
+
+    const seconds = Math.max(
+      0,
+      Math.ceil((endTime - serverNow) / 1000)
+    );
+
+    const clock = document.getElementById("matchClock");
+
+    if (clock) {
+      clock.textContent = seconds;
+    }
+
+    if (seconds <= 0) {
+      setStatus("Time is up! Calculating results...");
+      finishMatch();
+    }
   }
-
-  submitLocalScore();
 }
 
 async function submitLocalScore() {
@@ -623,10 +778,12 @@ async function submitLocalScore() {
 
   if (!state || !state.canCount) {
     const message = document.getElementById("liveMatchMessage");
+
     if (message) {
       message.textContent =
         "Tracking unavailable. Score submissions paused.";
     }
+
     return;
   }
 
@@ -636,6 +793,7 @@ async function submitLocalScore() {
   if (score <= submittedScore) return;
 
   const now = Date.now();
+
   if (now - lastSubmitAttempt < 550) return;
 
   lastSubmitAttempt = now;
@@ -651,14 +809,21 @@ async function submitLocalScore() {
     if (error) throw error;
 
     submittedScore = nextScore;
+
   } catch (error) {
     console.error("SCORE SUBMISSION ERROR:", error);
-    // The next poll will retry the latest score.
   }
 }
 
 async function finishMatch() {
-  if (!matchId || matchFinished) return;
+  if (!matchId || matchFinished || finishBusy) return;
+
+  const now = Date.now();
+
+  if (now - lastFinishAttempt < 2000) return;
+
+  lastFinishAttempt = now;
+  finishBusy = true;
 
   try {
     const { data, error } = await supabase.rpc("finish_match", {
@@ -668,13 +833,35 @@ async function finishMatch() {
     if (error) throw error;
 
     if (data && data.status === "completed") {
-      showResult(data);
+      let finalData = {
+        ...(matchState || {}),
+        ...data
+      };
+
+      const { data: latest, error: latestError } =
+        await supabase.rpc("get_match_state", {
+          p_match_id: matchId
+        });
+
+      if (!latestError && latest) {
+        finalData = {
+          ...finalData,
+          ...latest
+        };
+      }
+
+      showResult(finalData);
+
     } else {
       await pollMatchState();
     }
+
   } catch (error) {
     console.error("FINISH MATCH ERROR:", error);
     setStatus("Waiting for match result...");
+
+  } finally {
+    finishBusy = false;
   }
 }
 
@@ -683,7 +870,10 @@ function showResult(data) {
 
   matchFinished = true;
   currentMatchStatus = "completed";
+
   stopPolling();
+  stopClock();
+  stopScoreTimer();
   stopPositionLostTimer();
 
   if (bridgeUnsubscribe) {
@@ -691,45 +881,61 @@ function showResult(data) {
     bridgeUnsubscribe = null;
   }
 
-  const myScore = data.player_one === currentUserId
-    ? Number(data.player_one_score || 0)
-    : Number(data.player_two_score || 0);
+  const playerOne = data.player_one;
+  const playerTwo = data.player_two;
 
-  const opponentScore = data.player_one === currentUserId
-    ? Number(data.player_two_score || 0)
-    : Number(data.player_one_score || 0);
+  let myScore = 0;
+  let opponentScore = 0;
 
-  let result = "It's a draw!";
+  if (playerOne === currentUserId) {
+    myScore = Number(data.player_one_score || 0);
+    opponentScore = Number(data.player_two_score || 0);
+
+  } else if (playerTwo === currentUserId) {
+    myScore = Number(data.player_two_score || 0);
+    opponentScore = Number(data.player_one_score || 0);
+
+  } else {
+    myScore = Number(data.player_one_score || 0);
+    opponentScore = Number(data.player_two_score || 0);
+  }
+
+  let result = "IT'S A DRAW!";
 
   if (data.winner_id === currentUserId) {
-    result = "You won!";
+    result = "YOU WON!";
   } else if (data.winner_id) {
-    result = "Opponent won!";
+    result = "OPPONENT WON!";
   }
 
   setStatus("Match completed");
 
   setContent(`
-    <h2 style="font-size:24px;">${result}</h2>
+    <div id="matchWinner">${result}</div>
+
     <div id="matchScore">
       <div>
-        <div>You</div>
-        <div>${myScore}</div>
+        You
+        <strong>${myScore}</strong>
       </div>
       <div>
-        <div>Opponent</div>
-        <div>${opponentScore}</div>
+        Opponent
+        <strong>${opponentScore}</strong>
       </div>
     </div>
+
+    <p>Final result</p>
     <button id="matchCloseButton">Close</button>
   `);
 
   document.getElementById("matchCloseButton")
-    .addEventListener("click", closeMatch);
+    ?.addEventListener("click", closeMatch);
 }
 
 function closeMatch() {
   stopPolling();
+  stopClock();
+  stopScoreTimer();
   stopPositionLostTimer();
 
   if (bridgeUnsubscribe) {
@@ -740,11 +946,15 @@ function closeMatch() {
   matchId = null;
   searching = false;
   matchFinished = false;
+  finishBusy = false;
+
   readySent = false;
   localPrepared = false;
   preparationBusy = false;
   currentMatchStatus = null;
+
   matchState = null;
+  pollBusy = false;
 
   hideOverlay();
 }
